@@ -5,6 +5,7 @@
  */
 
 import { PoBBuild } from '../types.js';
+import { BUILD_DPS_FIELDS, buildDpsFor } from '../utils/buildDps.js';
 import { TradeApiClient } from './tradeClient.js';
 import { StatMapper } from './statMapper.js';
 import { PoeNinjaClient } from './poeNinjaClient.js';
@@ -72,7 +73,12 @@ export interface ShoppingList {
       lightning: number;
       chaos: number;
     };
-    currentDPS: number; // Current total build DPS
+    /**
+     * The player's own DPS (CombinedDPS, else TotalDPS) — what a better weapon scales.
+     * Minion damage is left out: a weapon's base DPS does not change it.
+     * null when the build carries no DPS stats at all.
+     */
+    currentDPS: number | null;
   };
 }
 
@@ -326,8 +332,9 @@ export class ShoppingListService {
       life: 0,
       es: 0,
       resistances: { fire: 0, cold: 0, lightning: 0, chaos: 0 },
-      dps: 0,
+      dps: null as number | null,
     };
+    const dpsFields: Record<string, number> = {};
 
     // Parse PlayerStat entries
     if (build.Build?.PlayerStat) {
@@ -357,11 +364,15 @@ export class ShoppingListService {
         } else if (statName === 'ChaosResist') {
           stats.resistances.chaos = value;
         }
-        // Total DPS
-        else if (statName === 'TotalDPS') {
-          stats.dps = value;
+        // DPS fields: the player's own share is read out below
+        else if (BUILD_DPS_FIELDS.includes(statName)) {
+          dpsFields[statName] = value;
         }
       }
+    }
+
+    if (Object.keys(dpsFields).length > 0) {
+      stats.dps = buildDpsFor(dpsFields, 'DPS');
     }
 
     return stats;
@@ -384,7 +395,7 @@ export class ShoppingListService {
         lightning: Math.max(0, resTarget - buildStats.resistances.lightning),
         chaos: Math.max(0, 0 - buildStats.resistances.chaos), // Chaos target is 0%
       },
-      currentDPS: buildStats.dps, // Current total build DPS
+      currentDPS: buildStats.dps, // Player's own DPS (see buildNeeds.currentDPS)
     };
   }
 
@@ -608,7 +619,10 @@ export class ShoppingListService {
       }
     }
 
-    if (slot.includes('Weapon')) {
+    // A weapon's base DPS only scales the player's own hits. When the build's damage is
+    // known and none of it is the player's (a pure minion or totem build), there is no
+    // honest weapon-DPS estimate to give.
+    if (slot.includes('Weapon') && buildNeeds.currentDPS !== 0) {
       // Extract current weapon base DPS from equipped item
       const currentWeaponBaseDPS = this.extractWeaponDPS(currentItem);
 
@@ -617,7 +631,7 @@ export class ShoppingListService {
 
       // Estimate build's damage multiplier from total DPS vs weapon DPS
       // If we have both values, we can estimate the build's scaling
-      const buildTotalDPS = buildNeeds.currentDPS || 0;
+      const buildTotalDPS = buildNeeds.currentDPS ?? 0;
       let buildMultiplier = 1;
 
       if (currentWeaponBaseDPS > 0 && buildTotalDPS > 0) {
