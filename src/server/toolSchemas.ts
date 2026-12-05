@@ -1370,7 +1370,7 @@ export function getLuaToolSchemas(): any[] {
     {
       name: "compare_gem_quality",
       description:
-        "Measure what a gem's quality is worth: sets the gem to each quality in turn, reads FullDPS/TotalDPS from PoB, restores the original quality, and prints a table with deltas. Answers 'buy 20/0 or 20/20' with a measurement — quality on some supports is worth exactly 0.0% (utility/defensive quality lines), and that is invisible from the mod text. Quality granted by items (an amulet giving quality to all gems) stays in place, so the numbers are the marginal value of this gem's own quality. Disambiguate with group_index or slot when the same support sits in several links.",
+        "Measure what a gem's quality is worth: sets the gem to each quality in turn, reads the build's DPS from PoB (minion DPS on minion builds, Full DPS when that is the larger measure), restores the original quality, and prints a table with deltas. Answers 'buy 20/0 or 20/20' with a measurement — quality on some supports is worth exactly 0.0% (utility/defensive quality lines), and that is invisible from the mod text. Quality granted by items (an amulet giving quality to all gems) stays in place, so the numbers are the marginal value of this gem's own quality. Disambiguate with group_index or slot when the same support sits in several links.",
       inputSchema: {
         type: "object",
         properties: {
