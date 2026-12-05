@@ -12,6 +12,7 @@ import {
   type SkillGroup,
 } from "../skillLinkOptimizer.js";
 import { buildFileName, sanitizeBuildName } from "../utils/pathSanitizer.js";
+import { resolveBuildDps } from "../utils/buildDps.js";
 
 export interface AdvancedOptimizationContext {
   buildService: BuildService;
@@ -74,7 +75,7 @@ export async function handleAnalyzeItems(
           energyShield: luaStats.EnergyShield,
           evasion: luaStats.Evasion,
           armour: luaStats.Armour,
-          dps: luaStats.TotalDPS,
+          dps: resolveBuildDps(luaStats).value,
           fireRes: luaStats['FireResist'],
           coldRes: luaStats['ColdResist'],
           lightningRes: luaStats['LightningResist'],
@@ -133,6 +134,7 @@ export async function handleAnalyzeItems(
           const key = stat.stat.replace(/\s+/g, '');
           stats[key] = parseFloat(stat.value) || 0;
         }
+        stats.dps = resolveBuildDps(stats).value;
       }
     }
 
