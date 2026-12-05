@@ -2,6 +2,7 @@ import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import {
   handleGetConfig,
   handleSetConfig,
+  handleSetEnemyStats,
 } from '../../src/handlers/configHandlers';
 import type { ConfigHandlerContext } from '../../src/handlers/configHandlers';
 
@@ -154,5 +155,44 @@ describe('handleSetConfig', () => {
     const text = result.content[0].text;
     expect(text).toContain('Configuration Updated');
     expect(text).toContain('(PoB default)');
+  });
+});
+
+// ── DPS measure on minion builds ──────────────────────────────────────────────
+
+describe('config handlers report minion builds on minion DPS', () => {
+  // No group flagged for Full DPS, the player deals nothing, the minions do the work.
+  const minionStats = (dps: number) => ({ FullDPS: 0, TotalDPS: 0, MinionCombinedDPS: dps, Life: 4000 });
+
+  it('set_config shows Minion DPS instead of hiding the stats section', async () => {
+    const client = makeLuaClient({ usePowerCharges: false }, minionStats(23_049));
+    const result = await handleSetConfig(makeContext(client), { config_name: 'usePowerCharges', value: true });
+    const text = result.content[0].text;
+    expect(text).toContain('=== Current Stats ===');
+    expect(text).toContain('Minion DPS: 23,049');
+  });
+
+  it('set_enemy_stats compares before and after on minion DPS', async () => {
+    const client = makeLuaClient();
+    client.getStats
+      .mockResolvedValueOnce(minionStats(20_000))
+      .mockResolvedValueOnce(minionStats(15_000));
+    const result = await handleSetEnemyStats(makeContext(client), { fire_resist: 75 });
+    const text = result.content[0].text;
+    expect(text).toContain('Previous Minion DPS: 20,000');
+    expect(text).toContain('New Minion DPS: 15,000 (-25.0%)');
+  });
+});
+
+// ── set_enemy_stats reports the real previous values ──────────────────────────
+
+describe('handleSetEnemyStats previous values', () => {
+  it('shows what PoB had before, not assumed defaults', async () => {
+    const client = makeLuaClient({ enemyLevel: 83, enemyFireResist: 50 }, { TotalDPS: 1000 });
+    const result = await handleSetEnemyStats(makeContext(client), { level: 86, fire_resist: 75, cold_resist: 30 });
+    const text = result.content[0].text;
+    expect(text).toContain('Enemy Level: 83 → 86');
+    expect(text).toContain('Fire Resist: 50% → 75%');
+    expect(text).toContain('Cold Resist: (PoB default) → 30%');
   });
 });

@@ -3,6 +3,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { wrapHandler } from "../utils/errorHandling.js";
 import { sanitizeBuildName } from "../utils/pathSanitizer.js";
+import { BUILD_DPS_FIELDS, buildDpsFor, resolveBuildDps } from "../utils/buildDps.js";
 
 export interface ConfigHandlerContext {
   getLuaClient: () => AnyLuaClient | null;
@@ -154,7 +155,8 @@ export async function handleSetConfig(
     (typeof storedValue === "boolean" && storedValue === (args.value === true || args.value === "true"));
 
   // Get updated stats
-  const newStats = await luaClient.getStats(['TotalDPS', 'CombinedDPS', 'Life', 'EnergyShield']);
+  const newStats = await luaClient.getStats([...BUILD_DPS_FIELDS, 'Life', 'EnergyShield']);
+  const newDps = resolveBuildDps(newStats);
 
   let output = matches ? `=== Configuration Updated ===\n\n` : `=== ⚠ Configuration NOT applied ===\n\n`;
   output += `${args.config_name}:\n`;
@@ -175,9 +177,9 @@ export async function handleSetConfig(
     output += `⚠ Path of Building could not parse these lines, so they have NO effect: ${unparsed.map((l) => JSON.stringify(l)).join(', ')}\n\n`;
   }
 
-  if (newStats.TotalDPS) {
+  if (newDps.value > 0) {
     output += `=== Current Stats ===\n`;
-    output += `Total DPS: ${formatNumber(newStats.TotalDPS)}\n`;
+    output += `${newDps.label}: ${formatNumber(newDps.value)}\n`;
     if (newStats.Life) output += `Life: ${formatNumber(newStats.Life)}\n`;
     if (newStats.EnergyShield) output += `Energy Shield: ${formatNumber(newStats.EnergyShield)}\n`;
   }
@@ -236,38 +238,43 @@ export async function handleSetEnemyStats(
   }
 
   // Get current DPS before changes
-  const oldStats = await luaClient.getStats(['TotalDPS', 'CombinedDPS', 'Life', 'EnergyShield']);
+  const oldStats = await luaClient.getStats([...BUILD_DPS_FIELDS, 'Life', 'EnergyShield']);
+  // Measure before and after on the same scale, chosen from the starting stats.
+  const dpsBasis = resolveBuildDps(oldStats).label;
 
   // Build config update params
   const params: Record<string, any> = {};
+  // Report the values PoB actually had, not assumed ones; an option never set reads
+  // as undefined and is shown as PoB's default.
+  const before = (await luaClient.getConfig()) ?? {};
   const changesSummary: Array<{key: string; old: any; new: any}> = [];
 
   if (args.level !== undefined) {
-    changesSummary.push({ key: "Enemy Level", old: 84, new: args.level });
+    changesSummary.push({ key: "Enemy Level", old: before.enemyLevel, new: args.level });
     params.enemyLevel = args.level;
   }
   if (args.fire_resist !== undefined) {
-    changesSummary.push({ key: "Fire Resist", old: 40, new: args.fire_resist });
+    changesSummary.push({ key: "Fire Resist", old: before.enemyFireResist, new: args.fire_resist });
     params.enemyFireResist = args.fire_resist;
   }
   if (args.cold_resist !== undefined) {
-    changesSummary.push({ key: "Cold Resist", old: 40, new: args.cold_resist });
+    changesSummary.push({ key: "Cold Resist", old: before.enemyColdResist, new: args.cold_resist });
     params.enemyColdResist = args.cold_resist;
   }
   if (args.lightning_resist !== undefined) {
-    changesSummary.push({ key: "Lightning Resist", old: 40, new: args.lightning_resist });
+    changesSummary.push({ key: "Lightning Resist", old: before.enemyLightningResist, new: args.lightning_resist });
     params.enemyLightningResist = args.lightning_resist;
   }
   if (args.chaos_resist !== undefined) {
-    changesSummary.push({ key: "Chaos Resist", old: 20, new: args.chaos_resist });
+    changesSummary.push({ key: "Chaos Resist", old: before.enemyChaosResist, new: args.chaos_resist });
     params.enemyChaosResist = args.chaos_resist;
   }
   if (args.armor !== undefined) {
-    changesSummary.push({ key: "Armor", old: 0, new: args.armor });
+    changesSummary.push({ key: "Armor", old: before.enemyArmour, new: args.armor });
     params.enemyArmour = args.armor;
   }
   if (args.evasion !== undefined) {
-    changesSummary.push({ key: "Evasion", old: 0, new: args.evasion });
+    changesSummary.push({ key: "Evasion", old: before.enemyEvasion, new: args.evasion });
     params.enemyEvasion = args.evasion;
   }
 
@@ -275,23 +282,24 @@ export async function handleSetEnemyStats(
   await luaClient.setConfig(params);
 
   // Get updated stats
-  const newStats = await luaClient.getStats(['TotalDPS', 'CombinedDPS', 'Life', 'EnergyShield']);
+  const newStats = await luaClient.getStats([...BUILD_DPS_FIELDS, 'Life', 'EnergyShield']);
 
   // Format output
   let output = `=== Enemy Configuration Updated ===\n\n`;
 
   for (const change of changesSummary) {
     const suffix = change.key.includes("Resist") ? "%" : "";
-    output += `${change.key}: ${change.old}${suffix} → ${change.new}${suffix}\n`;
+    const old = change.old === undefined || change.old === null ? '(PoB default)' : `${change.old}${suffix}`;
+    output += `${change.key}: ${old} → ${change.new}${suffix}\n`;
   }
 
   output += `\n=== DPS Update ===\n`;
-  const oldDPS = oldStats.TotalDPS || 0;
-  const newDPS = newStats.TotalDPS || 0;
+  const oldDPS = buildDpsFor(oldStats, dpsBasis);
+  const newDPS = buildDpsFor(newStats, dpsBasis);
   const percentChange = oldDPS > 0 ? ((newDPS - oldDPS) / oldDPS * 100) : 0;
 
-  output += `Previous DPS: ${formatNumber(oldDPS)}\n`;
-  output += `New DPS: ${formatNumber(newDPS)}`;
+  output += `Previous ${dpsBasis}: ${formatNumber(oldDPS)}\n`;
+  output += `New ${dpsBasis}: ${formatNumber(newDPS)}`;
 
   if (percentChange !== 0) {
     const sign = percentChange > 0 ? "+" : "";
