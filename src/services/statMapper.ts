@@ -424,6 +424,8 @@ export class StatMapper {
   private mappingsByTradeId: Map<string, StatMapping>;
   private allAliases: Map<string, StatMapping>;
   private allStats: StatMapping[] = [];
+  /** Every stat from the trade API, unmerged: the mod-line matching index. */
+  private apiStats: StatMapping[] = [];
   private loaded: boolean = false;
 
   constructor() {
@@ -450,18 +452,16 @@ export class StatMapper {
    * Load stats dynamically from official PoE trade API data
    */
   async loadFromTradeAPI(statData: any): Promise<void> {
-    // Clear existing mappings
-    this.mappingsByPobName.clear();
-    this.mappingsByTradeId.clear();
-    this.allAliases.clear();
-    this.allStats = [];
-
-    // Process each stat category from the API
+    // Merge into the curated table rather than replacing it: clearing first threw
+    // away every hand-written alias ("life" → pseudo total life etc.), so lookups
+    // by PoB stat name stopped working once the API data loaded. Entries whose
+    // trade ID is already curated are skipped; curated aliases are never overwritten.
     if (statData && statData.result) {
       for (const category of statData.result) {
         const categoryType = this.getCategoryType(category.label);
 
         for (const entry of category.entries || []) {
+          if (!entry?.id) continue;
           const mapping: StatMapping = {
             pobName: entry.id, // Use the ID as the PoB name for now
             tradeId: entry.id,
@@ -470,7 +470,9 @@ export class StatMapper {
             description: entry.text,
           };
 
-          this.addMapping(mapping);
+          this.apiStats.push(mapping);
+          if (this.mappingsByTradeId.has(String(entry.id).toLowerCase())) continue;  // curated
+          this.addMapping(mapping, { keepExisting: true });
           this.allStats.push(mapping);
         }
       }
@@ -497,13 +499,16 @@ export class StatMapper {
   /**
    * Add a mapping to the indexes
    */
-  private addMapping(mapping: StatMapping): void {
-    this.mappingsByPobName.set(mapping.pobName.toLowerCase(), mapping);
-    this.mappingsByTradeId.set(mapping.tradeId.toLowerCase(), mapping);
+  private addMapping(mapping: StatMapping, opts: { keepExisting?: boolean } = {}): void {
+    const put = <V>(map: Map<string, V>, key: string, value: V) => {
+      if (!opts.keepExisting || !map.has(key)) map.set(key, value);
+    };
+    put(this.mappingsByPobName, mapping.pobName.toLowerCase(), mapping);
+    put(this.mappingsByTradeId, mapping.tradeId.toLowerCase(), mapping);
 
     // Add aliases
     for (const alias of mapping.aliases) {
-      this.allAliases.set(alias.toLowerCase(), mapping);
+      if (alias) put(this.allAliases, alias.toLowerCase(), mapping);
     }
   }
 
@@ -611,8 +616,8 @@ export class StatMapper {
    * be matched against.
    */
   getTradeStatIndex(): Array<{ id: string; text: string }> {
-    if (this.allStats.length > 0) {
-      return this.allStats.map((m) => ({
+    if (this.apiStats.length > 0) {
+      return this.apiStats.map((m) => ({
         id: m.tradeId,
         text: (m as any).description ?? m.pobName ?? '',
       }));

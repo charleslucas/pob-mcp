@@ -46,8 +46,12 @@ export function wrapWithTruncation(
   result: ToolResponse,
   maxLength: number = 5000
 ): ToolResponse {
-  if (result.content[0] && result.content[0].type === 'text') {
-    result.content[0].text = truncateResponse(result.content[0].text, maxLength);
+  // Every text block, not just the first: a handler returning several blocks
+  // otherwise bypassed the limit entirely.
+  for (const block of result.content) {
+    if (block && block.type === 'text' && typeof block.text === 'string') {
+      block.text = truncateResponse(block.text, maxLength);
+    }
   }
   return result;
 }

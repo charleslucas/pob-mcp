@@ -245,13 +245,23 @@ export class TradeApiClient {
       headers['Cookie'] = `POESESSID=${sessionId}`;
     }
 
-    const options: RequestInit = { method, headers };
+    // Without a timeout a stalled trade request hung the tool call indefinitely.
+    const timeoutMs = Number(process.env.POE_TRADE_TIMEOUT_MS) || 30000;
+    const options: RequestInit = { method, headers, signal: AbortSignal.timeout(timeoutMs) };
 
     if (body) {
       options.body = JSON.stringify(body);
     }
 
-    const response = await fetch(url, options);
+    let response: Response;
+    try {
+      response = await fetch(url, options);
+    } catch (err: any) {
+      if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+        throw new Error(`Trade API request timed out after ${timeoutMs / 1000}s (${method} ${url.split('?')[0]})`);
+      }
+      throw err;
+    }
 
     // Parse rate limit headers
     this.updateRateLimitInfo(response);

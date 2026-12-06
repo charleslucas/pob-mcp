@@ -2613,6 +2613,10 @@ export function getTradeToolSchemas(): any[] {
             type: "number",
             description: "Maximum results to fetch full details for (default: 5, max: 10). Total search match count is always returned.",
           },
+          weight_scale: {
+            type: "number",
+            description: "Multiply PoB's weight floor (half the equipped item's score) by this, e.g. 0.5 or 0.25, when the default finds nothing. One search per call; PoB's own UI halves the floor and retries up to 5 times.",
+          },
         },
         required: ["slot"],
       },
@@ -2680,28 +2684,33 @@ export function getTradeToolSchemas(): any[] {
     },
     {
       name: "compare_trade_items",
-      description: "KNOWN BROKEN (2026-12-04): the handler reads item_ids, not the item1_name / item2_name this schema declares, so every call returns 'No item IDs provided'. Compare two trade items side by side with DPS/defense calculations. REQUIRES: POE_TRADE_ENABLED environment variable set to true.",
+      description: "Compare up to 5 trade listings side by side with DPS/defense calculations. Takes the listing ids and search id printed by a prior search_trade_items result. REQUIRES: POE_TRADE_ENABLED environment variable set to true.",
       inputSchema: {
         type: "object",
         properties: {
-          item1_name: {
-            type: "string",
-            description: "First item name to compare",
+          item_ids: {
+            type: "array",
+            items: { type: "string" },
+            description: "Listing ids to compare (up to 5), from a prior search_trade_items result",
           },
-          item2_name: {
+          search_id: {
             type: "string",
-            description: "Second item name to compare",
+            description: "The search id from the same search_trade_items result (the trade fetch endpoint expects it)",
           },
-          league: {
-            type: "string",
-            description: "EXACT league name as specified by user",
-          },
-          slot: {
-            type: "string",
-            description: "Gear slot for context-aware comparison",
+          build_context: {
+            type: "object",
+            description: "Optional build needs for context-aware scoring",
+            properties: {
+              life_needed: { type: "number" },
+              es_needed: { type: "number" },
+              dps_target: { type: "number" },
+              fire_resist_needed: { type: "number" },
+              cold_resist_needed: { type: "number" },
+              lightning_resist_needed: { type: "number" },
+            },
           },
         },
-        required: ["item1_name", "item2_name", "league"],
+        required: ["item_ids"],
       },
     },
     {

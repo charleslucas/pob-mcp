@@ -17,6 +17,11 @@ import {
  * - Resistance requirements
  * - Online-only filtering
  */
+/** Price-filter currency: omitted for chaos (= chaos equivalent), else the currency id. */
+export function priceOption(currency?: string): { option?: string } {
+  return currency && currency.toLowerCase() !== 'chaos' ? { option: currency } : {};
+}
+
 export class TradeQueryBuilder {
   private query: TradeQuery = {
     query: {
@@ -159,9 +164,13 @@ export class TradeQueryBuilder {
       this.query.query.filters.trade_filters.filters = {};
     }
 
+    // The trade API reads the currency from `option`; without it a "max 5 divine"
+    // search went out as 5 chaos. Chaos is left as no option, which the trade site
+    // treats as "chaos equivalent" (option "chaos" would mean Chaos Orb listings only).
     this.query.query.filters.trade_filters.filters.price = {
       min,
       max,
+      ...priceOption(currency),
     };
 
     return this;

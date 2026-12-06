@@ -301,7 +301,7 @@ export class ItemRecommendationEngine {
     }
 
     // Online seller bonus
-    if (listing.listing.account.online) {
+    if (listing.listing.account?.online) {
       score += 5;
     }
 

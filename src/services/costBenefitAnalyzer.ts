@@ -127,6 +127,15 @@ export class CostBenefitAnalyzer {
       intelligence: this.extractStat(allMods, ['to Intelligence']),
     };
 
+    // "+X% to all Elemental Resistances" and "+X% to all Resistances" match none of
+    // the per-element patterns; without these, tri-res items scored 0 resistance.
+    const allElemental = this.extractStat(allMods, ['to all Elemental Resistances']);
+    const allResist = this.extractStat(allMods, ['to all Resistances']);
+    stats.fireResist += allElemental + allResist;
+    stats.coldResist += allElemental + allResist;
+    stats.lightningResist += allElemental + allResist;
+    stats.chaosResist += allResist;
+
     // Calculate total resist
     stats.totalResist = stats.fireResist + stats.coldResist + stats.lightningResist + stats.chaosResist;
 

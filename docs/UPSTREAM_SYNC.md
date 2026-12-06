@@ -20,6 +20,7 @@ Upstream PRs #33 (tree-data part), #38, #42, #43, #47, #48, #51, #54, #55, #61, 
 ## To take: bugs (all small unless marked)
 
 **Done 2026-12-05 (batch 1):** B2, B3, B4, B6, plus the bare-name part of B7 for the handlers B6 touched and `save_tree`. Details in `DEVELOPMENT_HISTORY.md`.
+**Done 2026-12-05 (batch 2, trade):** B1, B8, B15, B18. B15's stat-mapper fix merges instead of deleting `loadFromTradeAPI` as upstream did, because our item-mod matching uses the API's stat text.
 
 | # | Upstream | Our bug | Where |
 |---|----------|---------|-------|

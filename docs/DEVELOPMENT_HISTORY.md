@@ -264,6 +264,18 @@ Adopted with review fixes:
 - **`.xml` added in one place.** `buildFileName()` (in `utils/pathSanitizer.ts`) appends `.xml` unless the name already ends in it. `buildService.readBuild` and the two handlers that open build files directly use it, so every file-based tool accepts the bare name PoB shows. Before, only `lua_load_build`, `lua_save_build`, snapshots and notes did.
 - **`analyze_skill_links` / `suggest_support_gems` read the build open in PoB** when `build_name` is omitted (TCP-first). `liveSkillsAsBuild()` turns `get_skills` into the saved-build `Skills` shape the service reads: disabled groups and gems dropped, each group's active gem first (PoB keeps socket order, so a support can come first), and the default index is the main socket group. With `build_name` they read the file as before. Both outputs name their source.
 
+### Upstream sync batch 2: trade fixes (2026-12-05)
+
+From `docs/UPSTREAM_SYNC.md` (B1, B8, B15, B18).
+
+- **`find_weighted_trade_items` posted a body with no `query`.** PoB's TradeQueryGenerator returns the bare `{filters, status, stats}` table; PoB wraps it as `{query, sort: {"statgroup.0": "desc"}, engine: "new"}` before searching (`TradeQuery.lua`). `toWeightedSearchBody()` now does the same and sets status to online.
+- **Weighted search found nothing on strong gear.** PoB's weight floor is half the equipped item's score, and PoB's own UI then halves it and re-searches up to 5 times; we search once. Verified live: the wrapped query is accepted, and on a well-geared build the default floor returns 0. An empty result now explains the floor and still returns the link, and `weight_scale` (e.g. 0.5) lowers the floor for a single search.
+- **Price filters dropped the currency** ("max 5 divine" searched 5 chaos). `priceOption()` sends `option: <currency>`; chaos stays without an option, which the trade site reads as chaos-equivalent (upstream sends `option: "chaos"`, which means Chaos Orb listings only).
+- **Trade requests time out** after `POE_TRADE_TIMEOUT_MS` (default 30 s) instead of hanging the tool call.
+- **Stat mapper keeps curated names after the API data loads.** `loadFromTradeAPI` used to clear every map first, so lookups like "Life" stopped resolving. It now merges (curated entries win), and the mod-line matching index (`getTradeStatIndex`) uses the full, unmerged API list as before. Upstream deleted the loader instead.
+- **Smaller:** a listing without `account` no longer throws; negative resistance mods count as negative; truncation applies to every text block; cost/benefit counts "+X% to all (Elemental) Resistances".
+- **`compare_trade_items`** takes `item_ids` + `search_id` (upstream's schema); `search_trade_items` prints listing ids and the search id.
+
 ### Upstream sync batch 1: open-build safety, save_tree masteries, field names (2026-12-05)
 
 From the upstream triage in `docs/UPSTREAM_SYNC.md` (B2, B3, B4, B6). Upstream's fixes were the starting point; ours differ where TCP mode (the user's live PoB window) changes the risk.

@@ -1,6 +1,6 @@
 import { wrapHandler } from '../utils/errorHandling.js';
 import { TradeApiClient } from '../services/tradeClient.js';
-import { TradeQueryBuilder } from '../services/tradeQueryBuilder.js';
+import { TradeQueryBuilder, priceOption } from '../services/tradeQueryBuilder.js';
 import { StatMapper } from '../services/statMapper.js';
 import { ItemRecommendationEngine, UpgradeContext } from '../services/itemRecommendationEngine.js';
 import { ItemListing, SearchOptions, ItemRecommendation, ResistanceRequirements, BudgetConstraints, TradeQuery } from '../types/tradeTypes.js';
@@ -577,7 +577,7 @@ export async function handleSearchTradeListings(
       }
       if (max_price) {
         query.query.filters.trade_filters = {
-          filters: { price: { min: 0, max: max_price, option: price_currency } as any },
+          filters: { price: { min: 0, max: max_price, ...priceOption(price_currency) } as any },
         };
       }
       const result = await context.tradeClient.searchItems(league, query);
@@ -1060,9 +1060,11 @@ async function formatSearchResults(items: ItemListing[], totalResults: number, l
     }
 
     output += `   ${seller.online ? '🟢' : '🔴'} ${seller.name}\n`;
-    output += `   🔗 ${getTradeItemUrl(league, searchId, listing.id)}\n\n`;
+    output += `   🔗 ${getTradeItemUrl(league, searchId, listing.id)}\n`;
+    output += `   Listing id: ${listing.id}\n\n`;
   }
 
+  output += `Search id: ${searchId} (pass with listing ids to compare_trade_items)\n`;
   output += `\n💎=excellent ✨=good ⚠️=poor 💰=budget 🟢=online 🔴=offline`;
   return output;
 }
@@ -1271,7 +1273,7 @@ function formatItemRecommendations(
       }
     }
 
-    output += `   ${rec.listing.listing.account.online ? '🟢' : '🔴'} ${rec.listing.listing.account.name}\n`;
+    output += `   ${rec.listing.listing.account?.online ? '🟢' : '🔴'} ${rec.listing.listing.account?.name ?? 'unknown seller'}\n`;
     output += `   🔗 ${getTradeItemUrl(league, rec.searchId, rec.listing.id)}\n\n`;
   }
 
@@ -1336,7 +1338,7 @@ function formatResistanceRecommendations(
       }
     }
 
-    output += `   ${rec.listing.listing.account.online ? '🟢' : '🔴'} ${rec.listing.listing.account.name}\n`;
+    output += `   ${rec.listing.listing.account?.online ? '🟢' : '🔴'} ${rec.listing.listing.account?.name ?? 'unknown seller'}\n`;
     output += `   🔗 ${getTradeItemUrl(league, rec.searchId, rec.listing.id)}\n\n`;
   }
 
@@ -1350,6 +1352,7 @@ export async function handleCompareTradeItems(
   context: TradeContext,
   args: {
     item_ids: string[];
+    search_id?: string;
     build_context?: {
       life_needed?: number;
       es_needed?: number;
@@ -1366,7 +1369,7 @@ export async function handleCompareTradeItems(
   }>;
 }> {
   return wrapHandler('compare trade items', async () => {
-    const { item_ids, build_context } = args;
+    const { item_ids, search_id, build_context } = args;
 
     if (!item_ids || item_ids.length === 0) {
       return {
@@ -1380,7 +1383,7 @@ export async function handleCompareTradeItems(
       };
     }
 
-    const items = await context.tradeClient.fetchItems(item_ids);
+    const items = await context.tradeClient.fetchItems(item_ids, search_id);
 
     if (items.length === 0) {
       return {
@@ -1427,7 +1430,7 @@ function formatItemComparison(
       lightningResist: extractResistValue(item, 'lightning'),
       chaosResist: extractResistValue(item, 'chaos'),
       seller: listing.listing.account.name,
-      online: listing.listing.account.online,
+      online: listing.listing.account?.online,
     };
   });
 
@@ -1558,18 +1561,34 @@ function extractResistValue(item: any, element: string): number {
     const lowerMod = mod.toLowerCase();
 
     if (lowerMod.includes(element + ' resistance')) {
-      const match = mod.match(/\+?(\d+)%/);
+      const match = mod.match(/([+-]?\d+)%/);
       if (match) total += parseInt(match[1], 10);
     }
 
     if ((element === 'fire' || element === 'cold' || element === 'lightning') &&
         (lowerMod.includes('all elemental resistances') || lowerMod.includes('to all resistances'))) {
-      const match = mod.match(/\+?(\d+)%/);
+      const match = mod.match(/([+-]?\d+)%/);
       if (match) total += parseInt(match[1], 10);
     }
   }
 
   return total;
+}
+
+/**
+ * Turn PoB's generated query into a trade search body. PoB's TradeQueryGenerator
+ * returns the bare query table ({filters, status, stats}); PoB itself wraps it as
+ * {query, sort: {"statgroup.0": "desc"}, engine: "new"} before searching
+ * (TradeQuery.lua). Posting the bare table sent the trade API a body with no
+ * `query`. Already-wrapped input is kept. Status is set to online.
+ */
+export function toWeightedSearchBody(pobQuery: Record<string, any>): Record<string, any> {
+  const body: Record<string, any> = pobQuery.query && typeof pobQuery.query === 'object'
+    ? { ...pobQuery }
+    : { query: { ...pobQuery }, sort: { 'statgroup.0': 'desc' }, engine: 'new' };
+  body.query = { ...body.query, status: { option: 'online' } };
+  if (!body.sort) body.sort = { 'statgroup.0': 'desc' };
+  return body;
 }
 
 /**
@@ -1584,6 +1603,7 @@ export async function handleFindWeightedTradeItems(
     slot: string;
     options?: Record<string, unknown>;
     limit?: number;
+    weight_scale?: number;
   }
 ): Promise<{ content: Array<{ type: string; text: string }> }> {
   return wrapHandler('find weighted trade items', async () => {
@@ -1600,20 +1620,30 @@ export async function handleFindWeightedTradeItems(
       throw new Error(`PoB returned no query JSON${warning ? ` (${warning})` : ''}`);
     }
 
-    // PoB's TradeQueryGenerator may produce a status value the trade API rejects.
-    // Override to a known-good value before submitting.
-    const normalizedQuery = pobQuery as Record<string, any>;
-    if (normalizedQuery.query) {
-      normalizedQuery.query.status = { option: 'online' };
+    const body = toWeightedSearchBody(pobQuery as Record<string, any>);
+    // PoB sets the weight floor at half the equipped item's score, so a strong
+    // item can leave nothing to find. PoB's own search then halves the floor and
+    // searches again (up to 5 times); we search once, scaled by weight_scale.
+    const weightGroup = body.query?.stats?.[0];
+    const pobFloor = Number(weightGroup?.value?.min ?? 0);
+    const scale = args.weight_scale;
+    if (weightGroup && pobFloor > 0 && scale !== undefined && scale >= 0 && scale !== 1) {
+      weightGroup.value = { ...weightGroup.value, min: Math.round(pobFloor * scale * 100) / 100 };
     }
-    const searchResult = await context.tradeClient.searchItems(league, normalizedQuery as unknown as TradeQuery);
+    const floor = Number(weightGroup?.value?.min ?? 0);
+    const searchResult = await context.tradeClient.searchItems(league, body as unknown as TradeQuery);
 
     if (!searchResult.result || searchResult.result.length === 0) {
+      const emptyUrl = searchResult.id ? getTradeSearchUrl(league, searchResult.id) : '';
       const empty =
         `=== Weighted BIS Search (${league}, slot: ${slot}) ===\n` +
         `No items found.\n` +
         (warning ? `Warning: ${warning}\n` : '') +
-        `Query had ${(pobQuery as any)?.query?.stats?.[0]?.filters?.length ?? '?'} weighted mods.\n`;
+        `Query had ${weightGroup?.filters?.length ?? '?'} weighted mods; weight floor ${floor}` +
+        (floor !== pobFloor ? ` (PoB's floor ${pobFloor} × ${scale})` : ` (PoB's default: half the equipped item's score)`) + `.\n` +
+        `Nothing listed beats that floor. Lower it with weight_scale (e.g. 0.5, as PoB's own retry does), ` +
+        `or open the link and lower the weight minimum on the trade site.\n` +
+        (emptyUrl ? `\n🔗 ${emptyUrl}\n` : '');
       return { content: [{ type: 'text', text: empty }] };
     }
 
