@@ -7,11 +7,14 @@
  */
 
 import type { AnyLuaClient } from "../pobLuaBridge.js";
+import type { BuildService } from "../services/buildService.js";
 import { wrapHandler } from "../utils/errorHandling.js";
 
 export interface LevelingContext {
   getLuaClient: () => AnyLuaClient | null;
   ensureLuaClient: () => Promise<void>;
+  /** Reads a named build's saved file (build_name). */
+  buildService?: BuildService;
 }
 
 // Act-by-act milestone levels (PoE 1 campaign)
@@ -54,8 +57,24 @@ export async function handlePlanLeveling(
   let mainSkill = args.main_skill;
   let ascendancy = args.ascendancy;
 
-  // Try to read info from the currently loaded Lua build
-  const luaClient = context.getLuaClient();
+  // A named build is read from its file (an unknown name is an error, not a
+  // silent Witch); otherwise the build open in PoB.
+  if (args.build_name && context.buildService) {
+    const build = await context.buildService.readBuild(args.build_name);
+    className = className || build.Build?.className;
+    ascendancy = ascendancy || build.Build?.ascendClassName || undefined;
+    if (!mainSkill) {
+      const skills = context.buildService.getActiveSkills(build);
+      const mainIdx = Number((build.Build as any)?.mainSocketGroup ?? 1) - 1;
+      const group = skills[mainIdx] ?? skills[0];
+      const gems = group?.Gem ? (Array.isArray(group.Gem) ? group.Gem : [group.Gem]) : [];
+      const active = gems.find((g: any) => g.enabled !== 'false' && !/support/i.test(String(g.skillId ?? g.nameSpec ?? '')));
+      mainSkill = active?.nameSpec || active?.name || undefined;
+    }
+  }
+
+  // Otherwise read from the build open in PoB
+  const luaClient = args.build_name ? null : context.getLuaClient();
   if (luaClient) {
     try {
       const info = await luaClient.getBuildInfo();

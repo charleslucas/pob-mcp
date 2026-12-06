@@ -1021,6 +1021,26 @@ Diamond Flask`,
   });
 
   describe('parseJewels', () => {
+    // The shape PoB saves: jewel items in <Items><Item id>, tree jewels referenced by
+    // the active spec's <Sockets><Socket nodeId itemId/>, abyss jewels by item-set
+    // slots named "... Abyssal Socket N".
+    const jewelBuild = (
+      jewels: Array<{ text: string; nodeId?: string; slot?: string }>,
+      extraItems: string[] = [],
+    ) => {
+      const items = [...jewels.map(j => j.text), ...extraItems].map((text, i) => ({ id: String(i + 1), '#text': text }));
+      const sockets = jewels
+        .map((j, i) => (j.nodeId ? { nodeId: j.nodeId, itemId: String(i + 1) } : null))
+        .filter(Boolean);
+      const slots = jewels
+        .map((j, i) => (j.slot ? { name: j.slot, itemId: String(i + 1) } : null))
+        .filter(Boolean);
+      return {
+        Items: { activeItemSet: '1', Item: items, ItemSet: { id: '1', Slot: slots } },
+        Tree: { activeSpec: '1', Spec: { nodes: '1', Sockets: { Socket: sockets } } },
+      } as any;
+    };
+
     it('should return null if build has no items', () => {
       const build = { Build: {} };
       const jewels = buildService.parseJewels(build);
@@ -1028,26 +1048,14 @@ Diamond Flask`,
     });
 
     it('should parse regular jewel', () => {
-      const build = {
-        Items: {
-          ItemSet: {
-            Slot: [
-              {
-                name: 'Jewel 1',
-                itemId: '1',
-                Item: `Rarity: RARE
+      const build = jewelBuild([{ nodeId: '61834', text: `Rarity: RARE
 New Item
 Cobalt Jewel
 Prefix: {range:1}PercentIncreasedLifeJewel
 Suffix: {range:1}AttackSpeedJewel
 LevelReq: 0
 7% increased maximum Life
-4% increased Attack Speed`,
-              },
-            ],
-          },
-        },
-      };
+{range:0.5}4% increased Attack Speed` }]);
 
       const jewels = buildService.parseJewels(build);
       expect(jewels).not.toBeNull();
@@ -1055,17 +1063,14 @@ LevelReq: 0
       expect(jewels?.jewelsByType.regular).toBe(1);
       expect(jewels?.jewels[0].name).toBe('New Item');
       expect(jewels?.jewels[0].baseType).toBe('Cobalt Jewel');
+      expect(jewels?.jewels[0].socketNodeId).toBe('61834');
       expect(jewels?.jewels[0].mods).toContain('7% increased maximum Life');
+      // tagged lines are kept, tag stripped
+      expect(jewels?.jewels[0].mods).toContain('4% increased Attack Speed');
     });
 
     it('should parse large cluster jewel with notables', () => {
-      const build = {
-        Items: {
-          ItemSet: {
-            Slot: [
-              {
-                name: 'Jewel 1',
-                Item: `Rarity: RARE
+      const build = jewelBuild([{ nodeId: '1', text: `Rarity: RARE
 New Item
 Large Cluster Jewel
 Cluster Jewel Skill: affliction_lightning_damage
@@ -1076,12 +1081,7 @@ Implicits: 3
 {crafted}2 Added Passive Skills are Jewel Sockets
 {crafted}Added Small Passive Skills grant: 12% increased Lightning Damage
 1 Added Passive Skill is Corrosive Elements
-1 Added Passive Skill is Storm Drinker`,
-              },
-            ],
-          },
-        },
-      };
+1 Added Passive Skill is Storm Drinker` }]);
 
       const jewels = buildService.parseJewels(build);
       expect(jewels?.jewelsByType.cluster).toBe(1);
@@ -1094,26 +1094,30 @@ Implicits: 3
       expect(jewels?.jewels[0].clusterNotables).toContain('Storm Drinker');
     });
 
+    it('should recognise a magic cluster jewel (no separate base line)', () => {
+      const build = jewelBuild([{ nodeId: '1', text: `Rarity: MAGIC
+Healthy Large Cluster Jewel of Ravaging
+Crafted: true
+Prefix: {range:0.774}AfflictionJewelSmallPassivesGrantLife2_
+Cluster Jewel Skill: affliction_minion_damage
+Cluster Jewel Node Count: 8
+{crafted}Adds 8 Passive Skills` }]);
+
+      const jewels = buildService.parseJewels(build);
+      expect(jewels?.jewels[0].name).toBe('Healthy Large Cluster Jewel of Ravaging');
+      expect(jewels?.jewels[0].isClusterJewel).toBe(true);
+      expect(jewels?.clusterJewels.large).toBe(1);
+    });
+
     it('should parse timeless jewel', () => {
-      const build = {
-        Items: {
-          ItemSet: {
-            Slot: [
-              {
-                name: 'Jewel 1',
-                Item: `Rarity: UNIQUE
+      const build = jewelBuild([{ nodeId: '1', text: `Rarity: UNIQUE
 Glorious Vanity
 Timeless Jewel
 Selected Variant: 1
 LevelReq: 20
 Radius: Large
 Bathed in the blood of 4500 sacrificed in the name of Doryani
-Passives in radius are Conquered by the Vaal`,
-              },
-            ],
-          },
-        },
-      };
+Passives in radius are Conquered by the Vaal` }]);
 
       const jewels = buildService.parseJewels(build);
       expect(jewels?.jewelsByType.timeless).toBe(1);
@@ -1124,46 +1128,50 @@ Passives in radius are Conquered by the Vaal`,
       expect(jewels?.jewels[0].radius).toBe('Large');
     });
 
-    it('should detect socketed vs unsocketed jewels', () => {
-      const build = {
-        Items: {
-          ItemSet: {
-            Slot: [
-              { name: 'Jewel 1', itemId: '1', Item: 'Rarity: RARE\nJewel 1\nCobalt Jewel' },
-              { name: 'Jewel 2', itemId: '2', Item: 'Rarity: RARE\nJewel 2\nCobalt Jewel' },
-            ],
-            SocketIdURL: [
-              { nodeId: '61834', name: 'Jewel 61834', itemId: '1' },
-            ],
-          },
-        },
-      };
+    it('reads tree sockets and gear abyssal sockets, and ignores jewels only in the item list', () => {
+      const build = jewelBuild(
+        [
+          { nodeId: '61834', text: 'Rarity: RARE\nJewel 1\nCobalt Jewel' },
+          { slot: 'Belt Abyssal Socket 1', text: 'Rarity: RARE\nEye 1\nGhastly Eye Jewel' },
+        ],
+        ['Rarity: RARE\nSpare\nCobalt Jewel'],
+      );
 
       const jewels = buildService.parseJewels(build);
       expect(jewels?.totalJewels).toBe(2);
-      expect(jewels?.socketedJewels).toBe(1);
-      expect(jewels?.unsocketedJewels).toBe(1);
+      expect(jewels?.socketedJewels).toBe(2);
+      expect(jewels?.unsocketedJewels).toBe(0);
       expect(jewels?.jewels[0].socketNodeId).toBe('61834');
-      expect(jewels?.jewels[1].socketNodeId).toBeUndefined();
+      expect(jewels?.jewels[1].socketName).toBe('Belt Abyssal Socket 1');
+      expect(jewels?.jewelsByType.abyss).toBe(1);
+      expect(jewels?.warnings.some(w => w.includes('not socketed'))).toBe(false);
+    });
+
+    it('does not count gear that only mentions jewels', () => {
+      const build = jewelBuild([{ slot: 'Belt', text: 'Rarity: UNIQUE\nDarkness Enthroned\nStygian Vise\nHas 1 Abyssal Socket\n100% increased Effect of Socketed Abyss Jewels' }]);
+      const jewels = buildService.parseJewels(build);
+      expect(jewels?.totalJewels ?? 0).toBe(0);
+    });
+
+    it('uses the active spec only', () => {
+      const build = jewelBuild([{ nodeId: '1', text: 'Rarity: RARE\nA\nCobalt Jewel' }]);
+      build.Tree = {
+        activeSpec: '2',
+        Spec: [
+          build.Tree.Spec,
+          { nodes: '1', Sockets: { Socket: [] } },
+        ],
+      };
+      const jewels = buildService.parseJewels(build);
+      expect(jewels?.totalJewels ?? 0).toBe(0);
     });
 
     it('should categorize medium cluster jewel', () => {
-      const build = {
-        Items: {
-          ItemSet: {
-            Slot: [
-              {
-                name: 'Jewel 1',
-                Item: `Rarity: RARE
+      const build = jewelBuild([{ nodeId: '1', text: `Rarity: RARE
 Medium Cluster Jewel
 Medium Cluster Jewel
 Cluster Jewel Node Count: 5
-1 Added Passive Skill is Seal Mender`,
-              },
-            ],
-          },
-        },
-      };
+1 Added Passive Skill is Seal Mender` }]);
 
       const jewels = buildService.parseJewels(build);
       expect(jewels?.clusterJewels.medium).toBe(1);
@@ -1171,62 +1179,40 @@ Cluster Jewel Node Count: 5
     });
 
     it('should categorize small cluster jewel', () => {
-      const build = {
-        Items: {
-          ItemSet: {
-            Slot: [
-              {
-                name: 'Jewel 1',
-                Item: `Rarity: RARE
+      const build = jewelBuild([{ nodeId: '1', text: `Rarity: RARE
 Small Cluster Jewel
 Small Cluster Jewel
-Cluster Jewel Node Count: 2`,
-              },
-            ],
-          },
-        },
-      };
+Cluster Jewel Node Count: 2` }]);
 
       const jewels = buildService.parseJewels(build);
       expect(jewels?.clusterJewels.small).toBe(1);
     });
 
-    it('should warn about unsocketed jewels', () => {
-      const build = {
-        Items: {
-          ItemSet: {
-            Slot: [
-              { name: 'Jewel 1', Item: 'Rarity: RARE\nJewel\nCobalt Jewel' },
-            ],
-          },
-        },
-      };
-
-      const jewels = buildService.parseJewels(build);
-      expect(jewels?.warnings).toContain('1 jewel(s) not socketed in the tree');
-    });
-
     it('should handle unique jewels', () => {
-      const build = {
-        Items: {
-          ItemSet: {
-            Slot: [
-              {
-                name: 'Jewel 1',
-                Item: `Rarity: UNIQUE
+      const build = jewelBuild([{ nodeId: '1', text: `Rarity: UNIQUE
 Watcher's Eye
 Prismatic Jewel
 LevelReq: 68
-6% increased maximum Life`,
-              },
-            ],
-          },
-        },
-      };
+6% increased maximum Life` }]);
 
       const jewels = buildService.parseJewels(build);
       expect(jewels?.jewelsByType.unique).toBe(1);
       expect(jewels?.jewels[0].rarity).toBe('UNIQUE');
+    });
+
+    it('keeps only the selected variant\'s lines', () => {
+      const build = jewelBuild([{ nodeId: '1', text: `Rarity: UNIQUE
+Some Unique
+Cobalt Jewel
+Variant: Old
+Variant: Current
+Selected Variant: 2
+{variant:1}10% increased old thing
+{variant:2}20% increased new thing` }]);
+
+      const mods = buildService.parseJewels(build)?.jewels[0].mods ?? [];
+      expect(mods).toContain('20% increased new thing');
+      expect(mods).not.toContain('10% increased old thing');
     });
   });
 

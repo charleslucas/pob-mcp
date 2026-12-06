@@ -282,8 +282,9 @@ export async function handleFindPath(
       throw new Error(`Node ${targetNodeId} not found in tree data`);
     }
 
-    // Check if target is already allocated
-    if (allocatedNodes.has(targetNodeId)) {
+    // Already allocated only matters when routing from the build's tree; with
+    // from_node_id the caller wants the route between two nodes regardless.
+    if (!fromNodeId && allocatedNodes.has(targetNodeId)) {
       return {
         content: [
           {

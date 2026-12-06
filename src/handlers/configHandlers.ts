@@ -238,36 +238,42 @@ export async function handleSetEnemyStats(
   // Get current DPS before changes
   const oldStats = await luaClient.getStats(['TotalDPS', 'CombinedDPS', 'Life', 'EnergyShield']);
 
+  // The values before this change, as PoB has them (unset = PoB's default).
+  // These were hard-coded (84/40/40/40/20/0/0) whatever the build actually had.
+  let oldConfig: Record<string, any> = {};
+  try { oldConfig = (await luaClient.getConfig()) ?? {}; } catch { /* show "default" */ }
+  const old = (key: string) => (oldConfig[key] ?? 'default');
+
   // Build config update params
   const params: Record<string, any> = {};
   const changesSummary: Array<{key: string; old: any; new: any}> = [];
 
   if (args.level !== undefined) {
-    changesSummary.push({ key: "Enemy Level", old: 84, new: args.level });
+    changesSummary.push({ key: "Enemy Level", old: old("enemyLevel"), new: args.level });
     params.enemyLevel = args.level;
   }
   if (args.fire_resist !== undefined) {
-    changesSummary.push({ key: "Fire Resist", old: 40, new: args.fire_resist });
+    changesSummary.push({ key: "Fire Resist", old: old("enemyFireResist"), new: args.fire_resist });
     params.enemyFireResist = args.fire_resist;
   }
   if (args.cold_resist !== undefined) {
-    changesSummary.push({ key: "Cold Resist", old: 40, new: args.cold_resist });
+    changesSummary.push({ key: "Cold Resist", old: old("enemyColdResist"), new: args.cold_resist });
     params.enemyColdResist = args.cold_resist;
   }
   if (args.lightning_resist !== undefined) {
-    changesSummary.push({ key: "Lightning Resist", old: 40, new: args.lightning_resist });
+    changesSummary.push({ key: "Lightning Resist", old: old("enemyLightningResist"), new: args.lightning_resist });
     params.enemyLightningResist = args.lightning_resist;
   }
   if (args.chaos_resist !== undefined) {
-    changesSummary.push({ key: "Chaos Resist", old: 20, new: args.chaos_resist });
+    changesSummary.push({ key: "Chaos Resist", old: old("enemyChaosResist"), new: args.chaos_resist });
     params.enemyChaosResist = args.chaos_resist;
   }
   if (args.armor !== undefined) {
-    changesSummary.push({ key: "Armor", old: 0, new: args.armor });
+    changesSummary.push({ key: "Armor", old: old("enemyArmour"), new: args.armor });
     params.enemyArmour = args.armor;
   }
   if (args.evasion !== undefined) {
-    changesSummary.push({ key: "Evasion", old: 0, new: args.evasion });
+    changesSummary.push({ key: "Evasion", old: old("enemyEvasion"), new: args.evasion });
     params.enemyEvasion = args.evasion;
   }
 
@@ -282,7 +288,8 @@ export async function handleSetEnemyStats(
 
   for (const change of changesSummary) {
     const suffix = change.key.includes("Resist") ? "%" : "";
-    output += `${change.key}: ${change.old}${suffix} → ${change.new}${suffix}\n`;
+    const oldText = typeof change.old === 'number' || /^-?\d+(\.\d+)?$/.test(String(change.old)) ? `${change.old}${suffix}` : String(change.old);
+    output += `${change.key}: ${oldText} → ${change.new}${suffix}\n`;
   }
 
   output += `\n=== DPS Update ===\n`;

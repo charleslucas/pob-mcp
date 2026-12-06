@@ -7,6 +7,54 @@ import { buildFileName, sanitizeBuildName } from "../utils/pathSanitizer.js";
 const CACHE_TTL_MS = 60_000;  // 60 seconds
 const CACHE_MAX_SIZE = 20;
 
+/** PoB item-text header keys: metadata lines, never mods. */
+const ITEM_METADATA_KEYS = [
+  'Rarity', 'Unique ID', 'Item Level', 'Quality', 'Sockets', 'LevelReq', 'Implicits',
+  'Crafted', 'Prefix', 'Suffix', 'Variant', 'Selected Variant', 'Has Alt Variant',
+  'Has Alt Variant Two', 'Selected Alt Variant', 'Selected Alt Variant Two', 'Radius',
+  'Limited to', 'League', 'Cluster Jewel Skill', 'Cluster Jewel Node Count', 'Catalyst',
+  'CatalystQuality', 'Talisman Tier', 'Armour', 'Evasion', 'Energy Shield', 'Ward',
+  'ArmourBasePercentile', 'EvasionBasePercentile', 'EnergyShieldBasePercentile',
+  'WardBasePercentile', 'Requires', 'Item Class', 'Foulborn', 'Influence',
+];
+const METADATA_RE = new RegExp(`^(${ITEM_METADATA_KEYS.map(k => k.replace(/ /g, '\\s')).join('|')}):`);
+
+/**
+ * Parse PoB's saved item text. Mod lines carry leading tags ({crafted},
+ * {range:0.5}, {tags:...}, {variant:1,2}); lines for a variant other than the
+ * selected one are dropped and the tags stripped. Magic items have no separate
+ * base line: the name holds the base.
+ */
+export function parsePobItemText(itemText: string): {
+  rarity: string; name: string; baseType: string; lines: string[]; mods: string[];
+} {
+  const raw = String(itemText).split('\n').map(l => l.trim()).filter(l => l.length > 0);
+  const rarityIdx = raw.findIndex(l => l.startsWith('Rarity:'));
+  const rarity = rarityIdx >= 0 ? raw[rarityIdx].replace(/^Rarity:\s*/, '').toUpperCase() : '';
+  const selected = raw.find(l => l.startsWith('Selected Variant:'))?.replace(/^Selected Variant:\s*/, '');
+
+  const lines: string[] = [];
+  for (const line of raw) {
+    let rest = line;
+    let keep = true;
+    for (let m = /^\{([^}]*)\}/.exec(rest); m; m = /^\{([^}]*)\}/.exec(rest)) {
+      const [key, value] = m[1].split(':');
+      if (key === 'variant' && selected && value && !value.split(',').map(s => s.trim()).includes(selected)) keep = false;
+      rest = rest.slice(m[0].length);
+    }
+    if (keep && rest.length > 0) lines.push(rest);
+  }
+
+  const start = Math.max(0, lines.findIndex(l => l.startsWith('Rarity:')));
+  const name = lines[start + 1] ?? '';
+  const third = lines[start + 2] ?? '';
+  const isMagicOrNormal = rarity === 'MAGIC' || rarity === 'NORMAL';
+  const baseType = !isMagicOrNormal && third && !METADATA_RE.test(third) ? third : name;
+  const headerEnd = start + (baseType === name ? 2 : 3);
+  const mods = lines.slice(headerEnd).filter(l => !METADATA_RE.test(l) && l !== 'Corrupted' && !l.startsWith('<ModRange'));
+  return { rarity, name, baseType, lines, mods };
+}
+
 export class BuildService {
   private parser: XMLParser;
   private pobDirectory: string;
@@ -40,7 +88,7 @@ export class BuildService {
           if (entry.isDirectory()) {
             // Recursively search subdirectories
             await findXmlFiles(fullPath, relPath);
-          } else if (entry.isFile() && entry.name.endsWith('.xml')) {
+          } else if (entry.isFile() && /\.xml$/i.test(entry.name)) {
             builds.push(relPath);
           }
         }
@@ -54,9 +102,14 @@ export class BuildService {
     }
   }
 
+  /** Cache key: `Foo`, `Foo.xml`, `foo.XML` and `Sub\\Foo.xml` vs `Sub/Foo.xml` are one file. */
+  private cacheKey(buildName: string): string {
+    return buildFileName(buildName).replace(/\\/g, '/').toLowerCase();
+  }
+
   async readBuild(buildName: string): Promise<PoBBuild> {
     // Check cache — evict if stale
-    const cached = this.buildCache.get(buildName);
+    const cached = this.buildCache.get(this.cacheKey(buildName));
     if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
       return cached.data;
     }
@@ -74,7 +127,7 @@ export class BuildService {
       if (oldest) this.buildCache.delete(oldest[0]);
     }
 
-    this.buildCache.set(buildName, { data: buildData, timestamp: Date.now() });
+    this.buildCache.set(this.cacheKey(buildName), { data: buildData, timestamp: Date.now() });
     return buildData;
   }
 
@@ -170,6 +223,43 @@ export class BuildService {
     return summary;
   }
 
+  /**
+   * The <Skill> elements of the active skill set. PoB writes one <SkillSet> per
+   * set (an array when there are several) and older builds put <Skill> directly
+   * under <Skills>; reading Skills.SkillSet.Skill as one object found nothing in
+   * a build with several sets.
+   */
+  getActiveSkills(build: PoBBuild): any[] {
+    const skillsEl: any = build.Skills;
+    if (!skillsEl) return [];
+    const raw = skillsEl.SkillSet;
+    const sets: any[] = raw ? (Array.isArray(raw) ? raw : [raw]) : [];
+    const activeId = String(skillsEl.activeSkillSet ?? '1');
+    const active = sets.find((s: any) => String(s.id) === activeId) ?? sets[0];
+    const skills = active ? active.Skill : skillsEl.Skill;
+    return skills ? (Array.isArray(skills) ? skills : [skills]) : [];
+  }
+
+  /** The active <ItemSet> (activeItemSet id), whether PoB wrote one set or several. */
+  getActiveItemSet(build: PoBBuild): any | null {
+    const raw = (build.Items as any)?.ItemSet;
+    const sets: any[] = raw ? (Array.isArray(raw) ? raw : [raw]) : [];
+    const activeId = String((build.Items as any)?.activeItemSet ?? '1');
+    return sets.find((s: any) => String(s.id) === activeId) ?? sets[0] ?? null;
+  }
+
+  /** Item text by item id, from the <Item id=...> elements. */
+  getItemTextById(build: PoBBuild): Map<string, string> {
+    const map = new Map<string, string>();
+    const raw = (build.Items as any)?.Item;
+    const items: any[] = raw ? (Array.isArray(raw) ? raw : [raw]) : [];
+    for (const item of items) {
+      const text = typeof item === 'string' ? undefined : item?.['#text'];
+      if (item?.id != null && text) map.set(String(item.id), String(text));
+    }
+    return map;
+  }
+
   getActiveSpec(build: PoBBuild): any {
     if (!build.Tree) {
       return null;
@@ -230,7 +320,7 @@ export class BuildService {
   }
 
   invalidateBuild(buildName: string): void {
-    this.buildCache.delete(buildName);
+    this.buildCache.delete(this.cacheKey(buildName));
   }
 
   /**
@@ -437,30 +527,18 @@ export class BuildService {
    * Extracts all equipped flasks with their mods and identifies immunities
    */
   parseFlasks(build: PoBBuild): FlaskAnalysis | null {
-    if (!build.Items?.ItemSet?.Slot) {
+    // The active item set: with several sets PoB writes an array, and reading
+    // ItemSet.Slot directly found no flasks at all.
+    const itemSet = this.getActiveItemSet(build);
+    if (!itemSet?.Slot) {
       return null;
     }
 
-    // Build a map of items by ID
-    const itemMap = new Map<string, string>();
-    if (build.Items.Item) {
-      const items = Array.isArray(build.Items.Item)
-        ? build.Items.Item
-        : [build.Items.Item];
-
-      for (const item of items) {
-        if (item.id && item['#text']) {
-          itemMap.set(item.id, item['#text']);
-        }
-      }
-    }
-
-    const slots = Array.isArray(build.Items.ItemSet.Slot)
-      ? build.Items.ItemSet.Slot
-      : [build.Items.ItemSet.Slot];
+    const itemMap = this.getItemTextById(build);
+    const slots: any[] = Array.isArray(itemSet.Slot) ? itemSet.Slot : [itemSet.Slot];
 
     // Find flask slots (Flask 1-5)
-    const flaskSlots = slots.filter(slot =>
+    const flaskSlots = slots.filter((slot: any) =>
       slot.name && slot.name.startsWith('Flask ')
     );
 
@@ -577,23 +655,15 @@ export class BuildService {
   }
 
   private parseFlaskItem(itemText: string, slotNumber: number, isActive: boolean): Flask | null {
-    const lines = itemText.split('\n').map(l => l.trim()).filter(l => l.length > 0);
-    if (lines.length < 2) return null;
+    const parsed = parsePobItemText(itemText);
+    const lines = parsed.lines;
+    if (lines.length < 2 || !parsed.name) return null;
 
-    const rarity = lines[0].replace('Rarity: ', '') as Flask['rarity'];
-    const name = lines[1];
-
-    // Determine base type
-    let baseType = '';
-    let isUnique = rarity === 'UNIQUE';
-
-    if (isUnique) {
-      // For unique flasks, line 2 is the base type
-      baseType = lines[2] || name;
-    } else {
-      // For magic/rare, extract base from name or use line 2
-      baseType = lines[2] || this.extractFlaskBase(name);
-    }
+    const rarity = parsed.rarity as Flask['rarity'];
+    const name = parsed.name;
+    const isUnique = rarity === 'UNIQUE';
+    // Magic flask names carry the base ("Condensed Divine Life Flask of Allaying").
+    const baseType = parsed.baseType !== name ? parsed.baseType : this.extractFlaskBase(name);
 
     // Parse quality and level requirement
     let quality = 0;
@@ -622,38 +692,8 @@ export class BuildService {
       }
     }
 
-    // Extract mods (lines that don't match metadata patterns)
-    const mods: string[] = [];
-
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-
-      // Skip metadata lines
-      if (
-        line.startsWith('Rarity:') ||
-        line.startsWith('Quality:') ||
-        line.startsWith('LevelReq:') ||
-        line.startsWith('Implicits:') ||
-        line.startsWith('Crafted:') ||
-        line.startsWith('Prefix:') ||
-        line.startsWith('Suffix:') ||
-        line.startsWith('Variant:') ||
-        line.startsWith('Selected Variant:') ||
-        line.startsWith('<ModRange') ||
-        line.includes('{variant:') ||
-        line.includes('{range:')
-      ) {
-        continue;
-      }
-
-      // Skip item name lines (first few lines after rarity)
-      if (i <= 2) continue;
-
-      // This is likely a mod
-      if (line.length > 0) {
-        mods.push(line);
-      }
-    }
+    // Mods: tagged lines ({range:}, {crafted}, the selected {variant:}) included.
+    const mods: string[] = parsed.mods;
 
     return {
       id: `flask_${slotNumber}`,
@@ -779,22 +819,39 @@ export class BuildService {
    * Extracts all jewels (regular, cluster, timeless, abyss) and their socket placements
    */
   parseJewels(build: PoBBuild): JewelAnalysis | null {
-    if (!build.Items?.ItemSet) {
+    if (!build.Items) {
       return null;
     }
 
-    const itemSet = build.Items.ItemSet;
-    const slots = itemSet.Slot ? (Array.isArray(itemSet.Slot) ? itemSet.Slot : [itemSet.Slot]) : [];
-    const socketMappings = itemSet.SocketIdURL ? (Array.isArray(itemSet.SocketIdURL) ? itemSet.SocketIdURL : [itemSet.SocketIdURL]) : [];
+    // Where PoB keeps jewels: tree jewels in the active passive spec's
+    // <Sockets><Socket nodeId itemId/>, abyss jewels in item-set slots named
+    // "... Abyssal Socket N". This used to read only item-set slots with inline
+    // item text, which PoB never writes, so it found no jewels at all.
+    const itemMap = this.getItemTextById(build);
+    const sources: Array<{ itemText: string; itemId: string; socketNodeId?: string; socketName?: string }> = [];
 
-    // Build a map of itemId -> socket info
-    const socketMap = new Map<string, { nodeId: string; name: string }>();
-    for (const socket of socketMappings) {
-      if (socket.itemId && socket.nodeId) {
-        socketMap.set(socket.itemId, {
-          nodeId: socket.nodeId,
-          name: socket.name || `Jewel ${socket.nodeId}`,
-        });
+    const spec = this.getActiveSpec(build);
+    const socketsRaw = spec?.Sockets?.Socket;
+    const sockets: any[] = socketsRaw ? (Array.isArray(socketsRaw) ? socketsRaw : [socketsRaw]) : [];
+    for (const s of sockets) {
+      const itemId = String(s?.itemId ?? '0');
+      const text = itemMap.get(itemId);
+      if (itemId !== '0' && text) {
+        sources.push({ itemText: text, itemId, socketNodeId: String(s.nodeId), socketName: `Jewel ${s.nodeId}` });
+      }
+    }
+
+    const itemSet = this.getActiveItemSet(build);
+    const slotsRaw = itemSet?.Slot;
+    const itemSlots: any[] = slotsRaw ? (Array.isArray(slotsRaw) ? slotsRaw : [slotsRaw]) : [];
+    for (const slot of itemSlots) {
+      const itemId = String(slot?.itemId ?? '0');
+      const text = (typeof slot?.Item === 'string' ? slot.Item : undefined) ?? itemMap.get(itemId);
+      // Only abyssal sockets in gear ("Belt Abyssal Socket 1"): gear that merely
+      // mentions jewels (Darkness Enthroned) is not a jewel.
+      if (slot?.name && text && /Abyssal Socket/i.test(String(slot.name)) && itemId !== '0') {
+        if (sources.some(src => src.itemId === itemId)) continue;
+        sources.push({ itemText: text, itemId, socketName: String(slot.name) });
       }
     }
 
@@ -813,22 +870,12 @@ export class BuildService {
       notables: [] as string[],
     };
 
-    // Parse jewels from slots
-    for (const slot of slots) {
-      if (!slot.Item || !slot.name) continue;
-
-      // Check if this is a jewel slot (by item text containing "Jewel")
-      const itemText = slot.Item;
-      if (!itemText.includes('Jewel')) continue;
-
-      const jewel = this.parseJewelItem(itemText, slot.itemId);
+    // Parse each jewel
+    for (const src of sources) {
+      const jewel = this.parseJewelItem(src.itemText, src.itemId);
       if (jewel) {
-        // Check if jewel is socketed
-        if (slot.itemId && socketMap.has(slot.itemId)) {
-          const socketInfo = socketMap.get(slot.itemId)!;
-          jewel.socketNodeId = socketInfo.nodeId;
-          jewel.socketName = socketInfo.name;
-        }
+        if (src.socketNodeId) jewel.socketNodeId = src.socketNodeId;
+        if (src.socketName) jewel.socketName = src.socketName;
 
         jewels.push(jewel);
 
@@ -852,7 +899,8 @@ export class BuildService {
       }
     }
 
-    const socketedJewels = jewels.filter(j => j.socketNodeId).length;
+    // Tree sockets have a node; gear abyssal sockets only a socket name.
+    const socketedJewels = jewels.filter(j => j.socketNodeId || j.socketName).length;
     const unsocketedJewels = jewels.length - socketedJewels;
 
     // Build socket placement map
@@ -885,15 +933,18 @@ export class BuildService {
   }
 
   private parseJewelItem(itemText: string, itemId?: string): Jewel | null {
-    const lines = itemText.split('\n').map(l => l.trim()).filter(l => l.length > 0);
-    if (lines.length < 2) return null;
+    const parsed = parsePobItemText(itemText);
+    const lines = parsed.lines;
+    if (lines.length < 2 || !parsed.name) return null;
 
-    const rarity = lines[0].replace('Rarity: ', '') as Jewel['rarity'];
-    const name = lines[1];
-    const baseType = lines[2] || name;
+    const rarity = parsed.rarity as Jewel['rarity'];
+    const name = parsed.name;
+    // Magic jewels have no base line; the name holds it ("Healthy Large Cluster Jewel of Ravaging").
+    const baseType = parsed.baseType;
 
     // Detect jewel types
-    const isAbyssJewel = baseType.includes('Abyss Jewel') || name.includes('Abyss');
+    // Abyss jewel bases are the four "... Eye Jewel"s (Murderous/Searching/Hypnotic/Ghastly).
+    const isAbyssJewel = /Eye Jewel$/.test(baseType) || baseType.includes('Abyss Jewel') || name.includes('Abyss');
     const isClusterJewel = baseType.includes('Cluster Jewel');
     const isTimelessJewel = baseType.includes('Timeless Jewel');
 
@@ -976,41 +1027,8 @@ export class BuildService {
       }
     }
 
-    // Extract mods
-    const mods: string[] = [];
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-
-      // Skip metadata lines
-      if (
-        line.startsWith('Rarity:') ||
-        line.startsWith('LevelReq:') ||
-        line.startsWith('Implicits:') ||
-        line.startsWith('Crafted:') ||
-        line.startsWith('Prefix:') ||
-        line.startsWith('Suffix:') ||
-        line.startsWith('Cluster Jewel') ||
-        line.startsWith('Variant:') ||
-        line.startsWith('Selected Variant:') ||
-        line.startsWith('Radius:') ||
-        line.startsWith('Limited to:') ||
-        line.startsWith('League:') ||
-        line.startsWith('<ModRange') ||
-        line.includes('{crafted}') ||
-        line.includes('{variant:') ||
-        line.includes('{range:')
-      ) {
-        continue;
-      }
-
-      // Skip item name lines
-      if (i <= 2) continue;
-
-      // This is likely a mod
-      if (line.length > 0 && !line.startsWith('Adds ') && !line.includes('Added Passive')) {
-        mods.push(line);
-      }
-    }
+    // Mods, minus the cluster-jewel structure lines reported separately above.
+    const mods: string[] = parsed.mods.filter(line => !/^Adds \d+ Passive Skills?$/.test(line) && !line.includes('Added Passive'));
 
     return {
       id: itemId || `jewel_${Date.now()}`,

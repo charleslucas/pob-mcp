@@ -7,6 +7,9 @@ import { analyzeDefenses, formatDefensiveAnalysis } from "../defensiveAnalyzer.j
 import { wrapHandler } from "../utils/errorHandling.js";
 import { openNamedBuild } from "../utils/liveBuild.js";
 
+/** Life + Energy Shield + Ward of PoB's blank level 1 character. */
+const BLANK_CHARACTER_POOL = 60;
+
 export interface OptimizationHandlerContext {
   buildService: BuildService;
   treeService: TreeService;
@@ -38,9 +41,11 @@ export async function handleAnalyzeDefenses(
     // Get stats from PoB
     const stats = await luaClient.getStats();
 
-    // Validate that we have meaningful stats (not empty/default state)
-    const life = stats.Life || 0;
-    if (life <= 60) {
+    // Guard on the whole pool, not Life: PoB's blank level 1 character has 60 Life
+    // and nothing else, but a Chaos Inoculation build has 1 Life and its pool as
+    // Energy Shield, and was rejected as "empty". (Upstream 1d57716 / 8791550.)
+    const effectivePool = (Number(stats.Life) || 0) + (Number(stats.EnergyShield) || 0) + (Number(stats.Ward) || 0);
+    if (effectivePool <= BLANK_CHARACTER_POOL) {
       throw new Error(
         `Build "${buildName}" appears to be in default/empty state. The build may not have loaded correctly.`
       );
@@ -328,11 +333,15 @@ export async function handleOptimizeTree(
       text += `Try get_nearby_nodes for unfiltered nearby node suggestions.\n`;
     }
 
-    if (constraints) {
-      text += `\n=== Constraints Applied ===\n`;
-      if (constraints.minLife) text += `- Minimum Life: ${constraints.minLife}\n`;
-      if (constraints.minES) text += `- Minimum Energy Shield: ${constraints.minES}\n`;
-      if (constraints.protectedNodes) text += `- Protected Nodes: ${constraints.protectedNodes.join(', ')}\n`;
+    // This tool only suggests nodes to ADD, so nothing is ever removed (protected
+    // nodes are safe by construction) and the suggestions are not simulated, so
+    // minimum Life/ES are not checked. Say so rather than claim they were applied.
+    if (constraints && (constraints.minLife || constraints.minES || constraints.protectedNodes?.length)) {
+      text += `\n=== Constraints ===\n`;
+      if (constraints.protectedNodes?.length) text += `- Protected nodes (${constraints.protectedNodes.join(', ')}): kept — this tool only suggests additions.\n`;
+      if (constraints.minLife || constraints.minES) {
+        text += `- Minimum Life/ES NOT checked: suggestions are not simulated. Sim them (lua_set_tree / update_tree_delta, then lua_get_stats) before applying.\n`;
+      }
     }
 
     return {

@@ -1,4 +1,4 @@
-import { resolveBuildDps } from "../utils/buildDps.js";
+import { BUILD_DPS_FIELDS, resolveBuildDps } from "../utils/buildDps.js";
 import type { BuildService } from "../services/buildService.js";
 import type { TreeService } from "../services/treeService.js";
 import type { ValidationService } from "../services/validationService.js";
@@ -245,7 +245,12 @@ export async function handleCompareBuilds(context: HandlerContext, build1Name: s
       }
     } catch { /* ignore */ }
 
-    const stats = await luaClient.getStats();
+    // Ask for every field the table shows: the default set has no crit stats, so the
+    // crit rows were always N/A.
+    const stats = await luaClient.getStats([
+      'Life', 'EnergyShield', 'TotalEHP', 'Mana', ...BUILD_DPS_FIELDS,
+      'CritChance', 'CritMultiplier', 'FireResist', 'ColdResist', 'LightningResist', 'ChaosResist',
+    ]);
     return { stats, selectedSpec, selectedItemSet, displayName, buildPath };
   };
 
@@ -300,8 +305,10 @@ export async function handleCompareBuilds(context: HandlerContext, build1Name: s
   }
 
   if (luaOk && r1 && r2) {
+    // 0 is a real value (0% crit on a Resolute Technique or minion build);
+    // only a missing stat is N/A.
     const fmtNum = (n: any) =>
-      n != null && !isNaN(Number(n)) && Number(n) !== 0
+      n != null && !isNaN(Number(n))
         ? Math.round(Number(n)).toLocaleString("en-US")
         : 'N/A';
 
@@ -352,7 +359,9 @@ export async function handleCompareBuilds(context: HandlerContext, build1Name: s
     lines.push(row(dps1.label === dps2.label ? dps1.label : 'DPS (mixed measures)', dps1.value, dps2.value));
     if (dps1.label !== dps2.label) lines.push(`  Measured as: ${dps1.label} vs ${dps2.label}`);
     lines.push(row('Crit Chance %', s1.CritChance, s2.CritChance));
-    lines.push(row('Crit Multi %', s1.CritMultiplier, s2.CritMultiplier));
+    // PoB reports the multiplier as a fraction (2.05 = 205%).
+    const pct = (v: any) => (v == null || isNaN(Number(v)) ? v : Number(v) * 100);
+    lines.push(row('Crit Multi %', pct(s1.CritMultiplier), pct(s2.CritMultiplier)));
     lines.push('');
 
     // Resists
@@ -432,7 +441,7 @@ export async function handleGetBuildStats(context: HandlerContext, buildName: st
 
 export async function handleGetBuildNotes(context: HandlerContext, buildName: string) {
   return wrapHandler('get build notes', async () => {
-    const fileName = buildName.endsWith('.xml') ? buildName : `${buildName}.xml`;
+    const fileName = buildFileName(buildName);
 
     // In TCP mode: read from the live build so we see unsaved in-memory notes.
     try { await context.ensureLuaClient(); } catch { /* PoB not running — fall back to file */ }
@@ -453,7 +462,7 @@ export async function handleGetBuildNotes(context: HandlerContext, buildName: st
 
 export async function handleSetBuildNotes(context: HandlerContext, buildName: string, notes: string) {
   return wrapHandler('set build notes', async () => {
-    const fileName = buildName.endsWith('.xml') ? buildName : `${buildName}.xml`;
+    const fileName = buildFileName(buildName);
 
     // In TCP mode: push notes into the live build directly — PoB will see them immediately.
     // The user saves from PoB GUI which persists the notes to disk.

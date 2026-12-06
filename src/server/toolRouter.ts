@@ -1342,7 +1342,7 @@ export const TOOL_HANDLERS: Record<string, ToolHandler> = {
   },
   plan_leveling: async (args, deps, ctx) => {
     return await handlePlanLeveling(
-      { getLuaClient: deps.getLuaClient, ensureLuaClient: deps.ensureLuaClient },
+      { getLuaClient: deps.getLuaClient, ensureLuaClient: deps.ensureLuaClient, buildService: deps.contextBuilder.buildHandlerContext().buildService },
       args || {}
     );
   },

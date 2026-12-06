@@ -264,6 +264,22 @@ Adopted with review fixes:
 - **`.xml` added in one place.** `buildFileName()` (in `utils/pathSanitizer.ts`) appends `.xml` unless the name already ends in it. `buildService.readBuild` and the two handlers that open build files directly use it, so every file-based tool accepts the bare name PoB shows. Before, only `lua_load_build`, `lua_save_build`, snapshots and notes did.
 - **`analyze_skill_links` / `suggest_support_gems` read the build open in PoB** when `build_name` is omitted (TCP-first). `liveSkillsAsBuild()` turns `get_skills` into the saved-build `Skills` shape the service reads: disabled groups and gems dropped, each group's active gem first (PoB keeps socket order, so a support can come first), and the default index is the main socket group. With `build_name` they read the file as before. Both outputs name their source.
 
+### Upstream sync batch 3: remaining bugs (2026-12-05)
+
+From `docs/UPSTREAM_SYNC.md` (B5, B7, B9–B17, B19).
+
+- **Saved-file items (B13) found almost nothing.** Tree jewels live in the active spec's `<Sockets><Socket nodeId itemId/>`, not in item-set slots; the parser read only slots with inline item text, which PoB never writes. Upstream's fix (resolve `itemId` in slots) still misses them. Now: tree sockets + gear abyssal sockets, the active item set for flasks, and one `parsePobItemText()` for both (magic items have no base line, mod lines keep their `{crafted}` / `{range:}` / selected `{variant:}` tags stripped, PoB's metadata keys skipped). Abyss jewels are the four "Eye Jewel" bases. Over the 35 local builds: 154 flasks, 158 jewels, 0 errors.
+- **Build names (B7):** every remaining `.endsWith('.xml')` ternary is `buildFileName()`; the build cache keys by normalised name; the watcher invalidates by path relative to the builds folder; `list_builds` lists `.XML` too; `lua_save_build` identifies the open build by file path.
+- **`analyze_defenses` (B5)** guards on Life + ES + Ward, so Chaos Inoculation builds aren't "empty".
+- **`plan_leveling` (B9)** reads `build_name` (an unknown name errors instead of defaulting to Witch); `getActiveSkills()` reads the active skill set when a build has several.
+- **`lua_get_stats` (B10)** keeps zero values for a named category, and resistances always.
+- **Spell suppression (B11)** caps at 100%, not 50%; the Acrobatics advice ("30% dodge, disables block") was years out of date (text lake: it converts suppression into spell dodge at half value, max 75%).
+- **`set_enemy_stats` (B12)** reports the previous values from PoB's config instead of hard-coded 84/40/40/40/20.
+- **`compare_builds` (B14)** requests crit fields.
+- **Bridge (B16):** concurrent calls join one start/reconnect; a reply lost among non-JSON lines drops the connection (as a timeout does) so a late reply can't answer the next request; a failed stdio start kills its LuaJIT process and leaves no half-initialised client.
+- **`find_path_to_node` (B17):** with `from_node_id`, an allocated target is routed, not refused. A named file that doesn't exist stays an error (upstream falls back to the live build; that contradicts B6).
+- **B19:** `get_warnings` now sits behind the failed-load guard (it was defined after the wrapping loop); `add_item` with an unknown slot errors before adding anything; corrupt snapshot metadata is skipped, not fatal; `lua_import_pobb` follows redirects only to https pobb.in / poedb.tw / poe.ninja (3 hops) and caps the body at 2 MB; the deprecated link optimizer's Exceptional-gem sets are lowercase like the names they're matched against; `optimize_tree` says plainly that it only suggests additions and doesn't check Life/ES minimums (its description claimed it removed and reallocated nodes); `find_arbitrage` says arbitrage can't be detected (poe.ninja's current API has no buy/sell spread, and the legacy endpoint upstream switched to returns 404); undeclared options now in the schemas: `generate_trade_url` `use_api` / `or_mode`, `optimize_tree` `max_points`, `add_item` `no_auto_equip`, `set_main_skill` `skill_part`, `create_socket_group` / `setup_skill_with_gems` `include_in_full_dps` / `enabled`. `optimize_tree`'s `preserve_keystones` was declared but never read: removed. Legacy argument aliases stay undeclared. Snapshot ids already include milliseconds, so no change.
+
 ### Upstream sync batch 2: trade fixes (2026-12-05)
 
 From `docs/UPSTREAM_SYNC.md` (B1, B8, B15, B18).

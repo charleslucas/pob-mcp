@@ -59,10 +59,12 @@ export class WatchService {
   }
 
   private handleFileChange(filePath: string, changeType: string): void {
-    const fileName = path.basename(filePath);
+    // Relative to the builds folder, so a build in a subfolder invalidates the same
+    // cache entry readBuild("Sub/Foo") created (the basename alone never matched).
+    const fileName = path.relative(this.pobDirectory, filePath);
 
     // Only process .xml files
-    if (!fileName.endsWith(".xml")) {
+    if (!/\.xml$/i.test(fileName)) {
       return;
     }
 

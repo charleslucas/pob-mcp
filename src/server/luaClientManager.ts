@@ -64,6 +64,8 @@ async function diagnoseTcpFailure(port: number): Promise<string> {
 
 export class LuaClientManager {
   private client: AnyLuaClient | null = null;
+  /** In-flight start: concurrent callers join it instead of each running a reconnect loop. */
+  private starting: Promise<void> | null = null;
   private enabled: boolean;
   private tcpMode: boolean;
 
@@ -97,11 +99,11 @@ export class LuaClientManager {
       this.client = null;
     }
 
-    if (this.tcpMode) {
-      await this.startTcpClient();
-    } else {
-      await this.startStdioClient();
+    if (!this.starting) {
+      this.starting = (this.tcpMode ? this.startTcpClient() : this.startStdioClient())
+        .finally(() => { this.starting = null; });
     }
+    await this.starting;
   }
 
   private async startTcpClient(): Promise<void> {
@@ -181,7 +183,6 @@ export class LuaClientManager {
       timeoutMs: process.env.POB_TIMEOUT_MS ? parseInt(process.env.POB_TIMEOUT_MS) : undefined,
     });
     await stdioClient.start();
-    this.client = stdioClient;
 
     console.error('[Lua Bridge] Client initialized — waiting for HeadlessWrapper to finish loading...');
 
@@ -191,12 +192,16 @@ export class LuaClientManager {
 
     while (attempts < maxAttempts) {
       try {
-        await this.client.loadBuildXml(testXml, 'Init Test');
+        await stdioClient.loadBuildXml(testXml, 'Init Test');
         console.error('[Lua Bridge] HeadlessWrapper fully initialized');
+        // Expose the client only once it works, so a failed start leaves no
+        // half-initialized client (or LuaJIT process) behind.
+        this.client = stdioClient;
         break;
       } catch (loadError) {
         attempts++;
         if (attempts >= maxAttempts) {
+          try { await stdioClient.stop(); } catch { /* best effort */ }
           throw new Error(
             `HeadlessWrapper did not initialize after ${maxAttempts} attempts. ` +
             `Error: ${loadError instanceof Error ? loadError.message : String(loadError)}`

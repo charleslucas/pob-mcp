@@ -5,7 +5,7 @@ import { handleGetBuildIssues } from "./buildGoalsHandlers.js";
 import fs from "fs/promises";
 import path from "path";
 import { wrapHandler } from "../utils/errorHandling.js";
-import { sanitizeBuildName } from "../utils/pathSanitizer.js";
+import { sanitizeBuildName, buildFileName } from "../utils/pathSanitizer.js";
 
 /**
  * Normalise CRLF/CR to LF before handing build XML to PoB, matching what PoB's own
@@ -121,7 +121,7 @@ export async function handleLuaSaveBuild(
       throw new Error('build_name is required');
     }
 
-    const fileName = buildName.endsWith('.xml') ? buildName : `${buildName}.xml`;
+    const fileName = buildFileName(buildName);
     const filePath = sanitizeBuildName(fileName, context.pobDirectory);
 
     // Guard against clobbering someone else's build. Saving is a silent, unrecoverable
@@ -137,19 +137,23 @@ export async function handleLuaSaveBuild(
       }
       if (exists) {
         let currentName: string | undefined;
+        let currentPath: string | undefined;
         try {
           const info = await luaClient.getBuildInfo();
           currentName = typeof info?.name === 'string' ? info.name : undefined;
+          currentPath = typeof info?.path === 'string' ? info.path : undefined;
         } catch {
           // If we cannot identify the open build, fail closed and make the caller confirm.
         }
-        const currentFile = currentName
-          ? (currentName.endsWith('.xml') ? currentName : `${currentName}.xml`)
-          : undefined;
-        if (!currentFile || currentFile.toLowerCase() !== fileName.toLowerCase()) {
+        // Prefer the open build's file path (exact, works for builds in subfolders);
+        // fall back to its name. Both compared case-insensitively.
+        const isOpenBuild = currentPath
+          ? path.resolve(currentPath).toLowerCase() === filePath.toLowerCase()
+          : !!currentName && buildFileName(currentName).toLowerCase() === fileName.toLowerCase();
+        if (!isOpenBuild) {
           throw new Error(
             `Refusing to overwrite existing build "${fileName}"` +
-            (currentFile ? ` (the open build is "${currentFile}")` : ' (could not identify the open build)') +
+            (currentName ? ` (the open build is "${currentName}")` : ' (could not identify the open build)') +
             `. This would permanently replace that file — PoB keeps no backup. ` +
             `Pass overwrite: true if you really mean to replace it, or choose a new name ` +
             `(check list_builds first).`,
@@ -190,7 +194,7 @@ export async function handleLuaLoadBuild(
     let resolvedPath = '';
     if (buildName) {
       // Accept the bare build name PoB shows, as lua_save_build does.
-      const fileName = /\.xml$/i.test(buildName) ? buildName : `${buildName}.xml`;
+      const fileName = buildFileName(buildName);
       resolvedPath = sanitizeBuildName(fileName, context.pobDirectory);
       xml = await fs.readFile(resolvedPath, 'utf-8');
       // Use the build filename as the name if not specified
@@ -433,9 +437,16 @@ export async function handleLuaGetStats(context: LuaHandlerContext, category?: s
     const textLines: string[] = ['=== PoB Calculated Stats ===', ''];
 
     if (stats && typeof stats === 'object') {
-      // Filter out zero/null/undefined values to reduce noise
+      // A named category asked for specific fields, so show them even at 0
+      // (0% chaos resistance is an answer, not noise). For 'all', drop zeros to cut
+      // noise but always keep the resistances.
+      const ALWAYS_SHOW = new Set(['FireResist', 'ColdResist', 'LightningResist', 'ChaosResist']);
       const nonZero = (v: unknown) => v != null && v !== 0 && v !== '0';
-      const entries = Object.entries(stats).filter(([, v]) => nonZero(v));
+      const keep = fields
+        ? ([, v]: [string, unknown]) => v != null
+        : ([k, v]: [string, unknown]) => nonZero(v) || (v != null && ALWAYS_SHOW.has(k));
+      // Stats only: skip internal fields such as _meta (an object, printed as [object Object]).
+      const entries = Object.entries(stats).filter(([k, v]) => !k.startsWith('_') && (v == null || typeof v !== 'object')).filter(keep);
 
       // Group by offense/defense if showing all
       if (!category || category === 'all') {
@@ -756,7 +767,7 @@ export async function handleLuaReloadBuild(context: LuaHandlerContext, buildName
       targetName = String(info.name);
     }
 
-    const fileName = targetName.endsWith('.xml') ? targetName : `${targetName}.xml`;
+    const fileName = buildFileName(targetName);
     const buildPath = sanitizeBuildName(fileName, context.pobDirectory);
     const xml = await fs.readFile(buildPath, 'utf-8');
     const name = fileName.replace(/\.xml$/i, '');

@@ -906,14 +906,62 @@ export function parsePobImportInput(urlOrId: string): PobImportTarget {
  * Fetch a build resource URL with the required User-Agent and a timeout.
  * Returns the raw response text on success; throws a descriptive Error on failure.
  */
+/** Hosts a build link may be fetched from (and redirect to). */
+const BUILD_HOSTS = new Set(["pobb.in", "poedb.tw", "poe.ninja"]);
+/** Largest build response accepted; an export code is far smaller. */
+export const BUILD_FETCH_MAX_BYTES = 2 * 1024 * 1024;
+const BUILD_FETCH_MAX_REDIRECTS = 3;
+
+function checkBuildHost(url: URL): void {
+  const host = url.hostname.toLowerCase().replace(/^www\./, "");
+  if (url.protocol !== "https:" || !BUILD_HOSTS.has(host)) {
+    throw new Error(`Refusing to fetch ${url.protocol}//${url.hostname}: only https pobb.in, poedb.tw and poe.ninja are allowed.`);
+  }
+}
+
+/** Read a response body, stopping once it passes the size cap. */
+async function readCapped(res: Response, context: string): Promise<string> {
+  const declared = Number(res.headers.get("content-length") || 0);
+  if (declared > BUILD_FETCH_MAX_BYTES) throw new Error(`Build response too large (${context}).`);
+  if (!res.body) return await res.text();
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > BUILD_FETCH_MAX_BYTES) {
+      try { await reader.cancel(); } catch { /* ignore */ }
+      throw new Error(`Build response too large (${context}).`);
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks.map(c => Buffer.from(c))).toString("utf-8");
+}
+
 async function fetchBuildUrl(url: string, context: string): Promise<string> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), POBB_TIMEOUT_MS);
   try {
-    const res = await fetch(url, {
-      headers: { "User-Agent": POBB_USER_AGENT, "Accept": "*/*" },
-      signal: controller.signal,
-    });
+    // Follow redirects by hand so every hop stays on an allowed https host
+    // (fetch's default follows them anywhere), and cap the body size.
+    let target = new URL(url);
+    let res: Response | undefined;
+    for (let hop = 0; ; hop++) {
+      checkBuildHost(target);
+      res = await fetch(target, {
+        headers: { "User-Agent": POBB_USER_AGENT, "Accept": "*/*" },
+        signal: controller.signal,
+        redirect: "manual",
+      });
+      if (res.status < 300 || res.status >= 400) break;
+      const location = res.headers.get("location");
+      if (!location) break;
+      if (hop >= BUILD_FETCH_MAX_REDIRECTS) throw new Error(`Too many redirects (${context}).`);
+      target = new URL(location, target);
+    }
+    if (!res) throw new Error(`Build fetch failed (${context}).`);
 
     if (!res.ok) {
       let body = "";
@@ -933,7 +981,7 @@ async function fetchBuildUrl(url: string, context: string): Promise<string> {
       );
     }
 
-    return await res.text();
+    return await readCapped(res, context);
   } catch (err) {
     if ((err as { name?: string })?.name === "AbortError") {
       throw new Error(`Build fetch timed out after ${POBB_TIMEOUT_MS}ms (${context}).`);

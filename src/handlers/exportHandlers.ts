@@ -5,6 +5,7 @@ import type { AnyLuaClient } from "../pobLuaBridge.js";
 import type { ExportContext } from "../utils/contextBuilder.js";
 import { wrapHandler } from "../utils/errorHandling.js";
 import path from "path";
+import { buildFileName } from "../utils/pathSanitizer.js";
 
 export interface ExportHandlerContext {
   buildService: BuildService;
@@ -104,7 +105,7 @@ export async function handleSnapshotBuild(
 ) {
   return wrapHandler('snapshot build', async () => {
   const { exportService, buildService } = context;
-  const fileName = args.build_name.endsWith('.xml') ? args.build_name : `${args.build_name}.xml`;
+  const fileName = buildFileName(args.build_name);
 
   const result = await exportService.snapshotBuild(buildService, {
     buildName: fileName,
@@ -139,7 +140,7 @@ export async function handleListSnapshots(
 ) {
   return wrapHandler('list snapshots', async () => {
   const { exportService } = context;
-  const fileName = args.build_name.endsWith('.xml') ? args.build_name : `${args.build_name}.xml`;
+  const fileName = buildFileName(args.build_name);
 
   const result = await exportService.listSnapshots(fileName, {
     limit: args.limit,
@@ -177,7 +178,7 @@ export async function handleRestoreSnapshot(
   // EMPTY list, while list_snapshots showed the very ID being asked for.
   // Net effect: restore could only ever work if the caller happened to pass the name
   // WITH .xml — i.e. the rollback path for every sim was silently broken.
-  const fileName = args.build_name.endsWith('.xml') ? args.build_name : `${args.build_name}.xml`;
+  const fileName = buildFileName(args.build_name);
 
   const result = await exportService.restoreSnapshot({
     buildName: fileName,

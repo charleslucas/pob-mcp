@@ -130,7 +130,7 @@ export class BuildExportService {
     options: SnapshotOptions
   ): Promise<{ snapshotId: string; snapshotPath: string }> {
     // Create snapshot directory for this build
-    const buildSnapshotDir = sanitizeBuildName(options.buildName, this.snapshotDirectory);
+    const buildSnapshotDir = sanitizeBuildName(buildFileName(options.buildName), this.snapshotDirectory);
     await fs.mkdir(buildSnapshotDir, { recursive: true });
 
     // Generate snapshot ID (timestamp-based)
@@ -143,7 +143,7 @@ export class BuildExportService {
     const snapshotPath = path.join(buildSnapshotDir, snapshotFileName);
 
     // Read and copy build
-    const buildPath = sanitizeBuildName(options.buildName, this.pobDirectory);
+    const buildPath = sanitizeBuildName(buildFileName(options.buildName), this.pobDirectory);
     const buildContent = await fs.readFile(buildPath, 'utf-8');
     await fs.writeFile(snapshotPath, buildContent, 'utf-8');
 
@@ -188,7 +188,7 @@ export class BuildExportService {
     total: number;
     diskSpace: number;
   }> {
-    const buildSnapshotDir = sanitizeBuildName(buildName, this.snapshotDirectory);
+    const buildSnapshotDir = sanitizeBuildName(buildFileName(buildName), this.snapshotDirectory);
 
     // Check if snapshot directory exists
     try {
@@ -206,8 +206,14 @@ export class BuildExportService {
 
     for (const file of metadataFiles) {
       const metadataPath = path.join(buildSnapshotDir, file.name);
-      const metadataContent = await fs.readFile(metadataPath, 'utf-8');
-      const metadata: SnapshotMetadata = JSON.parse(metadataContent);
+      // One unreadable metadata file used to fail the whole listing; skip it instead.
+      let metadata: SnapshotMetadata;
+      try {
+        metadata = JSON.parse(await fs.readFile(metadataPath, 'utf-8'));
+      } catch (err) {
+        console.error(`[Snapshots] Skipping unreadable metadata ${file.name}: ${err instanceof Error ? err.message : err}`);
+        continue;
+      }
 
       // Apply tag filter if provided
       if (options.tagFilter && metadata.tag !== options.tagFilter) {
@@ -265,7 +271,7 @@ export class BuildExportService {
     buildPath: string;
   }> {
     // Find snapshot by ID or tag
-    const buildSnapshotDir = sanitizeBuildName(options.buildName, this.snapshotDirectory);
+    const buildSnapshotDir = sanitizeBuildName(buildFileName(options.buildName), this.snapshotDirectory);
 
     // List snapshots and find matching one
     const { snapshots } = await this.listSnapshots(options.buildName);
@@ -289,13 +295,13 @@ export class BuildExportService {
       backupId = timestamp.toISOString().replace(/[:.]/g, '-').split('.')[0];
 
       const backupPath = path.join(buildSnapshotDir, `${backupId}_before-restore.xml`);
-      const buildPath = sanitizeBuildName(options.buildName, this.pobDirectory);
+      const buildPath = sanitizeBuildName(buildFileName(options.buildName), this.pobDirectory);
       const currentContent = await fs.readFile(buildPath, 'utf-8');
       await fs.writeFile(backupPath, currentContent, 'utf-8');
     }
 
     // Restore from snapshot
-    const buildPath = sanitizeBuildName(options.buildName, this.pobDirectory);
+    const buildPath = sanitizeBuildName(buildFileName(options.buildName), this.pobDirectory);
     const snapshotContent = await fs.readFile(snapshot.filePath, 'utf-8');
     await atomicWriteFile(buildPath, snapshotContent);
 
@@ -372,8 +378,8 @@ export class BuildExportService {
    * Create a timestamped backup of a build
    */
   private async createBackup(buildName: string): Promise<string> {
-    const buildPath = sanitizeBuildName(buildName, this.pobDirectory);
-    const buildSnapshotDir = sanitizeBuildName(buildName, this.snapshotDirectory);
+    const buildPath = sanitizeBuildName(buildFileName(buildName), this.pobDirectory);
+    const buildSnapshotDir = sanitizeBuildName(buildFileName(buildName), this.snapshotDirectory);
     await fs.mkdir(buildSnapshotDir, { recursive: true });
 
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-').split('.')[0];

@@ -109,11 +109,14 @@ export async function handleFindArbitrage(
     output += `Last Updated: ${new Date().toISOString()}\n\n`;
 
     if (opportunities.length === 0) {
-      output += `No arbitrage opportunities found with profit ≥${min_profit_percent}%.\n\n`;
-      output += `This could mean:\n`;
-      output += `- The market is efficient (rates are balanced)\n`;
-      output += `- Try lowering min_profit_percent to find smaller opportunities\n`;
-      output += `- Check back later as rates fluctuate throughout the day\n`;
+      // poe.ninja's current exchange API publishes one rate per currency, with no
+      // separate buy and sell price, so every round trip computes to ~0%. The
+      // older endpoint that had them (/api/data/currencyoverview) returns 404 as
+      // of 2026-12-05. "None found" would read as "the market is efficient".
+      output += `Arbitrage cannot be detected from current data.\n\n`;
+      output += `poe.ninja's exchange API gives one rate per currency, without separate buy and sell prices, `;
+      output += `so every trading loop computes to about 0%. This says nothing about the actual market. `;
+      output += `Check spreads directly on the in-game currency exchange or the trade site's bulk exchange.\n`;
     } else {
       output += `Found ${opportunities.length} opportunities:\n\n`;
 

@@ -1,3 +1,4 @@
+import path from 'path';
 import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals';
 import { WatchService } from '../src/services/watchService';
 import { BuildService } from '../src/services/buildService';
@@ -167,7 +168,7 @@ describe('WatchService', () => {
     });
 
     it('should process XML files', (done) => {
-      (watchService as any).handleFileChange('/path/to/build.xml', 'modified');
+      (watchService as any).handleFileChange(path.join(testDirectory, 'build.xml'), 'modified');
 
       // Due to debouncing, wait for setTimeout
       setTimeout(() => {
@@ -177,10 +178,18 @@ describe('WatchService', () => {
       }, 600); // Wait longer than 500ms debounce
     });
 
+    it('invalidates a build in a subfolder by its path relative to the builds folder', (done) => {
+      (watchService as any).handleFileChange(path.join(testDirectory, '3.27', 'Foo.XML'), 'modified');
+      setTimeout(() => {
+        expect(mockBuildService.invalidateBuild).toHaveBeenCalledWith(path.join('3.27', 'Foo.XML'));
+        done();
+      }, 600);
+    });
+
     it('should debounce rapid changes to same file', (done) => {
-      (watchService as any).handleFileChange('/path/to/build.xml', 'modified');
-      (watchService as any).handleFileChange('/path/to/build.xml', 'modified');
-      (watchService as any).handleFileChange('/path/to/build.xml', 'modified');
+      (watchService as any).handleFileChange(path.join(testDirectory, 'build.xml'), 'modified');
+      (watchService as any).handleFileChange(path.join(testDirectory, 'build.xml'), 'modified');
+      (watchService as any).handleFileChange(path.join(testDirectory, 'build.xml'), 'modified');
 
       setTimeout(() => {
         // Should only process once despite 3 calls

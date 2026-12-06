@@ -94,7 +94,10 @@ abstract class PoBApiBase {
         if (!line.trim() || !line.trim().startsWith("{")) continue;
         try { return JSON.parse(line); } catch {}
       }
-      throw new Error(`Failed to receive valid JSON response after ${maxAttempts} lines`);
+      // The real reply may still arrive and would then answer the NEXT request.
+      // Drop the connection so the next call starts clean, as on a timeout.
+      this.killed = true;
+      throw new Error(`Failed to receive valid JSON response after ${maxAttempts} lines — bridge will auto-restart on next request`);
     } finally {
       this.isSending = false;
     }
@@ -937,9 +940,24 @@ export class PoBLuaApiClient extends PoBApiBase {
       this.dataEmitter.emit("error", new Error(`PoB API exited: code=${code} signal=${signal}`));
     });
 
+    try {
+      await this.waitForReady(() => spawnError);
+    } catch (err) {
+      // Don't leave a half-started LuaJIT process running.
+      if (this.proc === child) {
+        this.killed = true;
+        try { child.kill(); } catch { /* already gone */ }
+        this.proc = null;
+      }
+      throw err;
+    }
+  }
+
+  private async waitForReady(getSpawnError: () => Error | null): Promise<void> {
     let attempts = 0;
     const maxAttempts = 50;
     while (attempts < maxAttempts) {
+      const spawnError = getSpawnError();
       if (spawnError !== null) {
         const cmd = this.options.cmd;
         const errMsg = (spawnError as Error).message || String(spawnError);

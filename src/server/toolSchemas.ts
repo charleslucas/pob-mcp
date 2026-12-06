@@ -1298,6 +1298,10 @@ export function getLuaToolSchemas(): any[] {
       inputSchema: {
         type: "object",
         properties: {
+          no_auto_equip: {
+            type: "boolean",
+            description: "Add the item without equipping it (default: equip into slot_name, or the item's own slot).",
+          },
           item_text: {
             type: "string",
             description: "Full item text from clipboard",
@@ -1439,6 +1443,10 @@ export function getLuaToolSchemas(): any[] {
       inputSchema: {
         type: "object",
         properties: {
+          skill_part: {
+            type: "number",
+            description: "Skill part index for skills with several parts (e.g. a channel vs release stage), as numbered in PoB's skill part dropdown.",
+          },
           group_index: {
             type: "number",
             description: "Socket group index (1-based)",
@@ -1457,6 +1465,10 @@ export function getLuaToolSchemas(): any[] {
       inputSchema: {
         type: "object",
         properties: {
+          include_in_full_dps: {
+            type: "boolean",
+            description: "Count this group in PoB's Full DPS.",
+          },
           label: {
             type: "string",
             description: "Label for the socket group (e.g., 'Main Skill', 'Auras')",
@@ -1671,6 +1683,14 @@ export function getLuaToolSchemas(): any[] {
       inputSchema: {
         type: "object",
         properties: {
+          enabled: {
+            type: "boolean",
+            description: "Whether the new group is enabled (default true).",
+          },
+          include_in_full_dps: {
+            type: "boolean",
+            description: "Count this group in PoB's Full DPS.",
+          },
           label: {
             type: "string",
             description: "Label for skill group",
@@ -1805,10 +1825,14 @@ export function getOptimizationToolSchemas(): any[] {
     },
     {
       name: "optimize_tree",
-      description: "Full passive tree optimization - removes inefficient nodes and reallocates to better options",
+      description: "Lists passive nodes within 3 steps of the current tree that match a goal (damage / defense / life / es). Suggestions only: nothing is removed or simulated. For measured gains per node use get_passive_upgrades or get_node_power, and verify travel cost with find_path_to_node.",
       inputSchema: {
         type: "object",
         properties: {
+          max_points: {
+            type: "number",
+            description: "How many node suggestions to return (default 10).",
+          },
           build_name: {
             type: "string",
             description: "Build to optimize",
@@ -1819,11 +1843,7 @@ export function getOptimizationToolSchemas(): any[] {
           },
           constraints: {
             type: "object",
-            description: "Constraints like minimum life, required keystones, etc.",
-          },
-          preserve_keystones: {
-            type: "boolean",
-            description: "Whether to preserve allocated keystones (default: true)",
+            description: "Optional {minLife, minES, protectedNodes}. Reported back only: suggestions are additions, so nothing is removed, and Life/ES minimums are not checked.",
           },
         },
         required: ["build_name", "goal"],
@@ -2328,6 +2348,14 @@ export function getTradeUrlToolSchemas(): any[] {
       inputSchema: {
         type: "object",
         properties: {
+          use_api: {
+            type: "boolean",
+            description: "Also run the search on the trade API to get a listing count. Default false: the link is built offline with no API call. ⚠️ GGG ToS: with true, confirm with the user once per session.",
+          },
+          or_mode: {
+            type: "boolean",
+            description: "With item_text/item_slot: search one elemental resistance line as 'any of fire / cold / lightning' (an OR group) instead of a pseudo total.",
+          },
           league: {
             type: "string",
             description: "EXACT league name, e.g. 'Covens', 'Standard'",
@@ -2929,7 +2957,7 @@ export function getPoeNinjaToolSchemas(): any[] {
     },
     {
       name: "find_arbitrage",
-      description: "Find currency arbitrage opportunities - profitable trading loops where you can trade currencies in a circle and end up with more than you started. Uses real-time poe.ninja rates to identify market inefficiencies. Perfect for making passive income through currency trading. IMPORTANT: Use the EXACT league name the user specifies - do not substitute or guess.",
+      description: "LIMITED (2026-12-05): poe.ninja no longer publishes separate buy/sell prices, so this cannot currently find arbitrage and says so. Find currency arbitrage opportunities - profitable trading loops where you can trade currencies in a circle and end up with more than you started. Uses real-time poe.ninja rates to identify market inefficiencies. Perfect for making passive income through currency trading. IMPORTANT: Use the EXACT league name the user specifies - do not substitute or guess.",
       inputSchema: {
         type: "object",
         properties: {

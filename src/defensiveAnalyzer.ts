@@ -535,18 +535,19 @@ function generateAvoidanceRecommendations(analysis: AvoidanceAnalysis): Recommen
           'Clustered on the Shadow/Ranger side — expensive for left-side (e.g. minion/Necromancer) trees, ' +
           'where stacking spell BLOCK is usually the cheaper route to the same goal',
         'Block: use a shield or staff and invest in block nodes',
-        'Dodge: Acrobatics keystone gives 30% attack/spell dodge (but disables block)',
+        'Acrobatics keystone: turns spell suppression into chance to dodge spell hits at half value (max 75%)',
       ],
       impact: 'Without avoidance, every hit lands at full effect — requires pure mitigation + recovery to survive',
     });
-  } else if (analysis.spellSuppression > 0 && analysis.spellSuppression < 50) {
+  } else if (analysis.spellSuppression > 0 && analysis.spellSuppression < 100) {
+    // Suppression chance caps at 100% (each suppressed hit takes 40% less damage).
     recs.push({
       priority: 'low',
       category: 'avoidance',
-      issue: `Spell suppression is ${analysis.spellSuppression}% — not at 50% cap`,
+      issue: `Spell suppression is ${analysis.spellSuppression}% — below the 100% cap`,
       solutions: [
-        'Cap spell suppression at 50% for full benefit',
-        'Additional suppression nodes or gear can reach the cap',
+        'Spell suppression is strongest at 100%, where every spell hit is suppressed',
+        'Partial suppression still helps; additional suppression nodes or gear raise it',
       ],
     });
   }
@@ -676,8 +677,8 @@ export function formatDefensiveAnalysis(analysis: DefensiveAnalysis): string {
   // Avoidance
   output += '**Avoidance Layer:**\n';
   if (analysis.avoidance.spellSuppression > 0) {
-    const suppIcon = analysis.avoidance.spellSuppression >= 50 ? '✓' : '⚠';
-    output += `${suppIcon} Spell Suppression: ${analysis.avoidance.spellSuppression}%${analysis.avoidance.spellSuppression >= 50 ? ' (capped)' : ' (below 50% cap)'}\n`;
+    const suppIcon = analysis.avoidance.spellSuppression >= 100 ? '✓' : '⚠';
+    output += `${suppIcon} Spell Suppression: ${analysis.avoidance.spellSuppression}%${analysis.avoidance.spellSuppression >= 100 ? ' (capped)' : ' (cap 100%)'}\n`;
   }
   if (analysis.avoidance.estimatedEvadeChance > 0) {
     output += `  Evasion: ${analysis.avoidance.evasionRating.toLocaleString("en-US")} (~${analysis.avoidance.estimatedEvadeChance}% evade)\n`;

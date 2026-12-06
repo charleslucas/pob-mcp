@@ -222,10 +222,8 @@ export async function handleOptimizeSkillLinks(
       );
 
       // Extract skills from XML
-      if (build.Skills?.SkillSet?.Skill) {
-        const skills = Array.isArray(build.Skills.SkillSet.Skill)
-          ? build.Skills.SkillSet.Skill
-          : [build.Skills.SkillSet.Skill];
+      const skills = context.buildService.getActiveSkills(build);
+      if (skills.length > 0) {
 
         skillGroups = skills.map((skill: any, idx) => {
           const gems = Array.isArray(skill.Gem) ? skill.Gem : skill.Gem ? [skill.Gem] : [];
@@ -303,10 +301,8 @@ export async function handleCreateBudgetBuild(
 
     // Get main skill from first skill group
     let main_skill = 'your main skill';
-    if (build.Skills?.SkillSet?.Skill) {
-      const skills = Array.isArray(build.Skills.SkillSet.Skill)
-        ? build.Skills.SkillSet.Skill
-        : [build.Skills.SkillSet.Skill];
+    const skills = context.buildService.getActiveSkills(build);
+    if (skills.length > 0) {
       const firstSkill = skills[0];
       if (firstSkill?.Gem) {
         const gems = Array.isArray(firstSkill.Gem) ? firstSkill.Gem : [firstSkill.Gem];
