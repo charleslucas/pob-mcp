@@ -1,5 +1,5 @@
 import type { AnyLuaClient } from "../pobLuaBridge.js";
-import type { BuildService } from "../services/buildService.js";
+import { parsePobItemText, type BuildService } from "../services/buildService.js";
 import {
   analyzeEquippedItems,
   formatItemAnalysis,
@@ -11,13 +11,38 @@ import {
   formatSkillOptimization,
   type SkillGroup,
 } from "../skillLinkOptimizer.js";
-import { buildFileName, sanitizeBuildName } from "../utils/pathSanitizer.js";
+import { BuildNotFoundError, openNamedBuild } from "../utils/liveBuild.js";
 
 export interface AdvancedOptimizationContext {
   buildService: BuildService;
   pobDirectory: string;
   getLuaClient: () => AnyLuaClient | null;
   ensureLuaClient: () => Promise<void>;
+}
+
+/**
+ * Whether PoB's open build is the one to read. A named build is opened only when
+ * PoB has nothing open; if a different build is open, it is left alone and the
+ * caller reads the saved file (setNote explains why). An unknown name is an error.
+ */
+async function canUseLiveBuild(
+  context: AdvancedOptimizationContext,
+  luaClient: AnyLuaClient,
+  buildName: string | undefined,
+  setNote: (note: string) => void
+): Promise<boolean> {
+  if (!buildName) return true;
+  try {
+    const opened = await openNamedBuild(luaClient, context.pobDirectory, buildName, { replaceOpen: false });
+    if (opened.status === 'other-open') {
+      setNote(`Note: PoB has a different build open ("${opened.openName}"), so this reads the saved file. Open "${buildName}" in PoB for live data.\n\n`);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    if (err instanceof BuildNotFoundError) throw err;
+    return false;
+  }
 }
 
 /**
@@ -36,28 +61,10 @@ export async function handleAnalyzeItems(
     // Try to use Lua client for accurate data if available
     const luaClient = context.getLuaClient();
 
-    if (luaClient) {
-      // Load build into Lua only if a different build (or no build) is currently loaded.
-      // Preserves any select_spec / select_item_set changes made in the current session.
-      if (buildName) {
-        const fs = await import('fs/promises');
-        const path = await import('path');
-        let needsLoad = true;
-        try {
-          const info = await luaClient.getBuildInfo();
-          const loaded = (info?.name ?? '').replace(/\.xml$/i, '');
-          const requested = buildName.replace(/\.xml$/i, '');
-          if (loaded && (loaded === requested || loaded.split(/[/\\]/).pop() === requested.split(/[/\\]/).pop())) {
-            needsLoad = false;
-          }
-        } catch { /* no build loaded yet */ }
-        if (needsLoad) {
-          const buildPath = sanitizeBuildName(buildFileName(buildName), context.pobDirectory);
-          const xml = await fs.readFile(buildPath, 'utf-8');
-          await luaClient.loadBuildXml(xml, buildName, buildPath);
-        }
-      }
+    let note = '';
+    const useLua = luaClient ? await canUseLiveBuild(context, luaClient, buildName, (n) => { note = n; }) : false;
 
+    if (luaClient && useLua) {
       try {
         const luaItems = await luaClient.getItems();
         items = luaItems.map((item) => ({
@@ -102,23 +109,22 @@ export async function handleAnalyzeItems(
       className = className || build.Build?.className;
       ascendClassName = build.Build?.ascendClassName;
 
-      // Extract items from XML
-      if (build.Items?.ItemSet?.Slot) {
-        const slots = Array.isArray(build.Items.ItemSet.Slot)
-          ? build.Items.ItemSet.Slot
-          : [build.Items.ItemSet.Slot];
-
-        items = slots.map((slot) => {
-          const itemText = slot.Item || '';
-          const lines = itemText.split('\n');
-          const rarity = lines[0]?.includes('Rarity:') ? lines[0].split(':')[1]?.trim() : undefined;
-          const name = lines[1] || '(empty)';
-
-          return {
-            slot: slot.name || 'Unknown',
-            name,
-            rarity,
-          };
+      // Extract items from XML: the active item set's slots point at <Item id=...>
+      // elements by itemId (0 = empty), whether PoB wrote one set or several.
+      const itemSet = context.buildService.getActiveItemSet(build);
+      if (itemSet?.Slot) {
+        const slots: any[] = Array.isArray(itemSet.Slot) ? itemSet.Slot : [itemSet.Slot];
+        const textById = context.buildService.getItemTextById(build);
+        items = slots.flatMap((slot) => {
+          const text = textById.get(String(slot.itemId ?? ''));
+          if (!slot.name || !text) return [];
+          const parsed = parsePobItemText(text);
+          return [{
+            slot: String(slot.name),
+            name: parsed.name || '(empty)',
+            baseName: parsed.baseType || undefined,
+            rarity: parsed.rarity || undefined,
+          }];
         });
       }
 
@@ -128,11 +134,22 @@ export async function handleAnalyzeItems(
           ? build.Build.PlayerStat
           : [build.Build.PlayerStat];
 
-        stats = {};
+        const saved: Record<string, number> = {};
         for (const stat of statsArray) {
-          const key = stat.stat.replace(/\s+/g, '');
-          stats[key] = parseFloat(stat.value) || 0;
+          if (stat?.stat) saved[String(stat.stat).replace(/\s+/g, '')] = parseFloat(stat.value) || 0;
         }
+        // Same fields the live path fills, from PoB's saved stat names.
+        stats = {
+          life: saved.Life,
+          energyShield: saved.EnergyShield,
+          evasion: saved.Evasion,
+          armour: saved.Armour,
+          dps: saved.TotalDPS,
+          fireRes: saved.FireResist,
+          coldRes: saved.ColdResist,
+          lightningRes: saved.LightningResist,
+          chaosRes: saved.ChaosResist,
+        };
       }
     }
 
@@ -144,7 +161,7 @@ export async function handleAnalyzeItems(
       content: [
         {
           type: "text" as const,
-          text: formatted,
+          text: note + formatted,
         },
       ],
     };
@@ -168,15 +185,10 @@ export async function handleOptimizeSkillLinks(
     // Try Lua client first for accurate data
     const luaClient = context.getLuaClient();
 
-    if (luaClient) {
-      // Load build if buildName provided
-      if (buildName) {
-        const fs2 = await import('fs/promises');
-        const buildPath = sanitizeBuildName(buildFileName(buildName), context.pobDirectory);
-        const xml = await fs2.readFile(buildPath, 'utf-8');
-        await luaClient.loadBuildXml(xml, buildName, buildPath);
-      }
+    let note = '';
+    const useLua = luaClient ? await canUseLiveBuild(context, luaClient, buildName, (n) => { note = n; }) : false;
 
+    if (luaClient && useLua) {
       try {
         const skillData = await luaClient.getSkills();
 
@@ -264,7 +276,7 @@ export async function handleOptimizeSkillLinks(
       content: [
         {
           type: "text" as const,
-          text: formatted,
+          text: note + formatted,
         },
       ],
     };
