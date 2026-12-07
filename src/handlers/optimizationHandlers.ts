@@ -3,7 +3,8 @@ import type { AnyLuaClient } from "../pobLuaBridge.js";
 import type { BuildService } from "../services/buildService.js";
 import type { TreeService } from "../services/treeService.js";
 import type { OptimizationConstraints } from "../types/optimization.js";
-import { analyzeDefenses, formatDefensiveAnalysis } from "../defensiveAnalyzer.js";
+import { DEFENSIVE_STAT_FIELDS, MAX_HIT_STAT_FIELDS, analyzeDefenses, formatDefensiveAnalysis, formatResistanceSweep } from "../defensiveAnalyzer.js";
+import { runResistanceSweep } from "../services/resistanceSweep.js";
 import { wrapHandler } from "../utils/errorHandling.js";
 import { openNamedBuild } from "../utils/liveBuild.js";
 
@@ -20,12 +21,10 @@ export interface OptimizationHandlerContext {
 
 export async function handleAnalyzeDefenses(
   context: OptimizationHandlerContext,
-  buildName?: string
+  buildName?: string,
+  sweepResistances?: boolean
 ) {
   return wrapHandler('analyze defenses', async () => {
-    if (!buildName) {
-      throw new Error('build_name is required. Please specify which build to analyze.');
-    }
 
     await context.ensureLuaClient();
 
@@ -36,10 +35,15 @@ export async function handleAnalyzeDefenses(
 
     // Keeps the live state (unsaved edits included) when this build is already open;
     // errors on a name with no file instead of analysing whichever build is open.
-    await openNamedBuild(luaClient, context.pobDirectory, buildName, { replaceOpen: true });
+    const opened = await openNamedBuild(luaClient, context.pobDirectory, buildName, { replaceOpen: true });
+    if (!buildName) buildName = opened.openName || 'the open build';
 
-    // Get stats from PoB
-    const stats = await luaClient.getStats();
+    // The default stat set has no *MaximumHitTaken, so ask for those by name and
+    // merge: the binding damage type is invisible without them.
+    const stats = {
+      ...(await luaClient.getStats()),
+      ...(await luaClient.getStats([...DEFENSIVE_STAT_FIELDS, ...MAX_HIT_STAT_FIELDS])),
+    };
 
     // Guard on the whole pool, not Life: PoB's blank level 1 character has 60 Life
     // and nothing else, but a Chaos Inoculation build has 1 Life and its pool as
@@ -75,6 +79,27 @@ export async function handleAnalyzeDefenses(
 
     let text = `${contextHeader}\n\n`;
     text += formatDefensiveAnalysis(analysis);
+
+    if (sweepResistances) {
+      const { binding, resistedBinding } = analysis.maxHits;
+      if (!resistedBinding) {
+        text += '\n**Resistance Sweep:** skipped. PoB reported no resisted max hit to sweep against.\n';
+      } else {
+        // The analysis is already in hand; a failed sweep must not discard it.
+        let sweep: Awaited<ReturnType<typeof runResistanceSweep>>;
+        try {
+          sweep = await runResistanceSweep(luaClient as any, resistedBinding.type);
+        } catch (error) {
+          sweep = { note: `Sweep failed: ${error instanceof Error ? error.message : String(error)}` };
+        }
+        if (sweep.summary) text += `\n${formatResistanceSweep(sweep.summary)}\n`;
+        if (sweep.summary && binding?.type === 'Physical') {
+          text += `\nPhysical still owns the overall floor at ${Math.round(binding.maxHit).toLocaleString("en-US")}. ` +
+            'This sweep ranks resistance purchases against each other, not against what kills you first.\n';
+        }
+        if (sweep.note) text += `\n${sweep.note}\n`;
+      }
+    }
 
     return {
       content: [

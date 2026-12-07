@@ -39,6 +39,8 @@ export interface DefensiveAnalysis {
   overallScore: 'excellent' | 'good' | 'fair' | 'poor' | 'critical';
   defensiveLayerCount: number;
   defensiveLayerSummary: string[];
+  /** Max hit per damage type, lowest first (the binding constraint). */
+  maxHits: MaxHitAnalysis;
 }
 
 export interface ResistanceAnalysis {
@@ -89,7 +91,7 @@ export interface SustainAnalysis {
 
 export interface Recommendation {
   priority: 'critical' | 'high' | 'medium' | 'low';
-  category: 'resistance' | 'life' | 'mitigation' | 'sustain' | 'avoidance' | 'layers';
+  category: 'resistance' | 'life' | 'mitigation' | 'sustain' | 'avoidance' | 'layers' | 'binding';
   issue: string;
   solutions: string[];
   impact?: string;
@@ -105,7 +107,10 @@ export function analyzeDefenses(stats: Record<string, any>): DefensiveAnalysis {
   const mitigation = analyzeMitigation(stats);
   const sustain = analyzeSustain(stats);
 
+  const maxHits = analyzeMaxHits(stats);
+
   const recommendations: Recommendation[] = [];
+  recommendations.push(...generateBindingConstraintRecommendations(maxHits));
   recommendations.push(...generateResistanceRecommendations(resistances));
   recommendations.push(...generateLifePoolRecommendations(lifePool));
   recommendations.push(...generateAvoidanceRecommendations(avoidance));
@@ -161,6 +166,7 @@ export function analyzeDefenses(stats: Record<string, any>): DefensiveAnalysis {
     overallScore,
     defensiveLayerCount,
     defensiveLayerSummary,
+    maxHits,
   };
 }
 
@@ -649,7 +655,8 @@ export function formatDefensiveAnalysis(analysis: DefensiveAnalysis): string {
     critical: '🚨',
   };
   output += `Overall: ${scoreEmoji[analysis.overallScore]} ${analysis.overallScore.toUpperCase()}\n`;
-  output += `EHP: ${analysis.lifePool.ehp.toLocaleString("en-US")} (effective HP including mitigation)\n\n`;
+  output += `EHP: ${analysis.lifePool.ehp.toLocaleString("en-US")} (averaged across damage types — see the binding constraint below before ranking anything)\n\n`;
+  output += formatMaxHits(analysis.maxHits);
 
   // Defensive Layers summary
   output += `**Defensive Layers: ${analysis.defensiveLayerCount}/3**\n`;
@@ -748,4 +755,235 @@ export function formatDefensiveAnalysis(analysis: DefensiveAnalysis): string {
   }
 
   return output;
+}
+
+// ── Binding constraint: max hit per damage type ────────────────────────────
+// Ported from upstream ianderse/pob-mcp #36 (e8e8add). TotalEHP averages across
+// damage types, so it ranks a point spent on the strongest type about level with
+// one spent on the weakest. PoB already computes a max hit per type; the lowest
+// one is what kills the character first.
+
+/**
+ * Every stat analyzeDefenses reads, requested by name: the default stat set
+ * lacks several (PhysicalDamageReduction, the max hits), which then read as 0.
+ */
+export const DEFENSIVE_STAT_FIELDS: readonly string[] = [
+  'Life', 'LifeUnreserved', 'EnergyShield', 'Mana', 'ManaUnreserved', 'Ward', 'Armour', 'Evasion', 'EvasionChance',
+  'LifeRegen', 'LifeRegenRecovery', 'LifeLeechGainRate', 'ManaRegen', 'ManaRegenRecovery', 'ManaLeechGainRate',
+  'EnergyShieldRegen', 'EnergyShieldRegenRecovery', 'EnergyShieldLeechGainRate', 'ESRecharge', 'EnergyShieldRecharge',
+  'BlockChance', 'SpellBlockChance', 'AttackDodgeChance', 'SpellDodgeChance',
+  'SpellSuppressionChance', 'EffectiveSpellSuppressionChance',
+  'PhysicalDamageReduction', 'EnduranceChargesMax', 'TotalEHP',
+];
+
+/** Max-hit and resistance fields to request by name (the default stat set has none of them). */
+export const MAX_HIT_STAT_FIELDS: readonly string[] = [
+  'FireResist', 'ColdResist', 'LightningResist', 'ChaosResist',
+  'FireResistOverCap', 'ColdResistOverCap', 'LightningResistOverCap', 'ChaosResistOverCap',
+  'PhysicalMaximumHitTaken', 'FireMaximumHitTaken', 'ColdMaximumHitTaken',
+  'LightningMaximumHitTaken', 'ChaosMaximumHitTaken',
+];
+
+export type DamageType = 'Physical' | 'Fire' | 'Cold' | 'Lightning' | 'Chaos';
+
+/** The types a resistance purchase can move. */
+const RESISTED_TYPES: readonly DamageType[] = ['Fire', 'Cold', 'Lightning', 'Chaos'];
+
+export interface MaxHitEntry {
+  type: DamageType;
+  maxHit: number;
+  /** Effective (capped) resistance. Absent for physical. */
+  resist?: number;
+  /** Resistance past the cap, which moves the max hit by nothing. */
+  overcap?: number;
+  atCap: boolean;
+}
+
+export interface MaxHitAnalysis {
+  available: boolean;
+  /** Ascending by max hit: entries[0] kills the character first. */
+  entries: MaxHitEntry[];
+  binding?: MaxHitEntry;
+  runnerUp?: MaxHitEntry;
+  /** Lowest max hit among the types a resistance can move (differs from binding when physical is lowest). */
+  resistedBinding?: MaxHitEntry;
+  /** Runner-up divided by the binding max hit. */
+  headroomRatio?: number;
+}
+
+const statNum = (stats: Record<string, any>, key: string): number => {
+  const v = stats?.[key];
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+export function analyzeMaxHits(stats: Record<string, any>): MaxHitAnalysis {
+  const types: DamageType[] = ['Physical', ...RESISTED_TYPES];
+  const entries: MaxHitEntry[] = types
+    .map((type) => {
+      const maxHit = statNum(stats, `${type}MaximumHitTaken`);
+      const resist = type === 'Physical' ? undefined : statNum(stats, `${type}Resist`);
+      const overcap = type === 'Physical' ? undefined : statNum(stats, `${type}ResistOverCap`);
+      return {
+        type,
+        maxHit,
+        resist,
+        overcap,
+        // Overcap exists only past the cap; 75 is the cap unless raised, which
+        // also shows up as overcap > 0 at the raised value.
+        atCap: resist !== undefined && (Number(overcap) > 0 || resist >= 75),
+      };
+    })
+    .filter((e) => e.maxHit > 0)
+    .sort((a, b) => a.maxHit - b.maxHit);
+
+  if (entries.length === 0) return { available: false, entries: [] };
+  const binding = entries[0];
+  const runnerUp = entries[1];
+  return {
+    available: true,
+    entries,
+    binding,
+    runnerUp,
+    resistedBinding: entries.find((e) => e.type !== 'Physical'),
+    headroomRatio: runnerUp ? runnerUp.maxHit / binding.maxHit : undefined,
+  };
+}
+
+function generateBindingConstraintRecommendations(maxHits: MaxHitAnalysis): Recommendation[] {
+  const binding = maxHits.binding;
+  if (!binding) return [];
+  const floor = `${binding.type} at ${Math.round(binding.maxHit).toLocaleString("en-US")} max hit`;
+  const gap = maxHits.headroomRatio ? ` — the next type up survives ${maxHits.headroomRatio.toFixed(2)}x more` : '';
+
+  if (binding.type === 'Physical') {
+    const resisted = maxHits.resistedBinding;
+    return [{
+      priority: 'high',
+      category: 'binding',
+      issue: `Binding constraint: ${floor}${gap}`,
+      solutions: [
+        'Resistance is not the lever here: no amount of it moves the physical max hit',
+        'Armour, endurance charges and flat physical damage reduction raise this floor',
+        'So does more life/ES, which raises every type at once',
+        resisted
+          ? `If a resistance is being bought anyway, ${resisted.type} is the weakest at ${Math.round(resisted.maxHit).toLocaleString("en-US")}${resisted.atCap ? ' and already capped' : ` (${resisted.resist}%)`}`
+          : 'No resisted damage type reported a max hit',
+      ],
+      impact: 'Physical is what kills this character first',
+    }];
+  }
+
+  if (binding.atCap) {
+    return [{
+      priority: 'medium',
+      category: 'binding',
+      issue: `Binding constraint: ${floor}, and the resistance is already at its cap${gap}`,
+      solutions: [
+        `More ${binding.type} resistance counts for nothing past the cap${Number(binding.overcap) > 0 ? ` (${binding.overcap}% is already overcap)` : ''}`,
+        'Raise maximum resistance, life/ES, or a damage-taken reduction instead',
+      ],
+      impact: 'Buying more of a capped resistance looks like progress and measures as zero',
+    }];
+  }
+
+  return [{
+    priority: 'high',
+    category: 'binding',
+    issue: `Binding constraint: ${floor}, resistance ${binding.resist}%${gap}`,
+    solutions: [
+      `+${Math.max(0, 75 - Number(binding.resist))}% ${binding.type} resistance reaches the 75% cap`,
+      maxHits.runnerUp
+        ? `It stops paying once it passes ${maxHits.runnerUp.type} at ${Math.round(maxHits.runnerUp.maxHit).toLocaleString("en-US")}`
+        : 'It stops paying once it is no longer the lowest',
+      'Run analyze_defenses with sweep_resistances to measure the exact stopping point',
+    ],
+    impact: 'The cheapest floor to raise, and the only one a resistance purchase moves',
+  }];
+}
+
+export interface SweepStep {
+  /** Resistance added on top of the build's own, in percent. */
+  delta: number;
+  /** Effective resistance PoB reported at that step. */
+  resist: number;
+  /** Lowest resisted max hit at that step. */
+  floor: number;
+  /** Which damage type owned that floor. */
+  bindingType: DamageType;
+}
+
+interface SweepBaseline { resist: number; floor: number; bindingType: DamageType; }
+
+export interface ResistanceSweepSummary {
+  element: DamageType;
+  baseline: SweepBaseline;
+  steps: SweepStep[];
+  stopAt?: SweepStep;
+  handsOverTo?: DamageType;
+  cappedAt?: number;
+  lastImprovingDelta?: number;
+  floorGain: number;
+}
+
+/** Where a resistance stops paying: the step at which the floor changes hands, or it caps. */
+export function summariseResistanceSweep(element: DamageType, baseline: SweepBaseline, steps: SweepStep[]): ResistanceSweepSummary {
+  const handoff = steps.find((s) => s.bindingType !== element);
+  const capped = steps.find((s, i) => s.resist === (i === 0 ? baseline.resist : steps[i - 1].resist));
+  const improving = steps.filter((s, i) => s.floor > (i === 0 ? baseline.floor : steps[i - 1].floor));
+  const best = steps.reduce((m, s) => Math.max(m, s.floor), baseline.floor);
+  return {
+    element,
+    baseline,
+    steps,
+    stopAt: handoff ?? capped,
+    handsOverTo: handoff?.bindingType,
+    cappedAt: handoff ? undefined : capped?.resist,
+    lastImprovingDelta: improving.length ? improving[improving.length - 1].delta : undefined,
+    floorGain: best - baseline.floor,
+  };
+}
+
+export function formatResistanceSweep(summary: ResistanceSweepSummary): string {
+  const n = (v: number) => Math.round(v).toLocaleString("en-US");
+  const lines: string[] = [
+    `**${summary.element} Resistance Sweep (measured, one PoB calculation per step):**`,
+    `Baseline: ${summary.baseline.resist}% ${summary.element} resist, floor ${n(summary.baseline.floor)} (${summary.baseline.bindingType})`,
+  ];
+  for (const s of summary.steps) {
+    lines.push(`  +${s.delta}% → ${s.resist}% resist, floor ${n(s.floor)} (${s.bindingType})${s.bindingType === summary.element ? '' : ' ←'}`);
+  }
+  if (summary.handsOverTo && summary.stopAt) {
+    lines.push('',
+      `Stop at +${summary.stopAt.delta}%. Past that the floor belongs to ${summary.handsOverTo} at ${n(summary.stopAt.floor)}, and more ${summary.element} resistance moves it by nothing.`,
+      `Worth buying: +${n(summary.floorGain)} to the lowest resisted max hit.`);
+  } else if (summary.cappedAt !== undefined) {
+    lines.push('',
+      `Stop at +${summary.lastImprovingDelta ?? 0}%: ${summary.element} resistance caps at ${summary.cappedAt}% and every point past the cap counts for nothing.`,
+      `Worth buying: +${n(summary.floorGain)} to the lowest resisted max hit.`);
+  } else {
+    lines.push('',
+      `${summary.element} stays the binding constraint across the whole sweep, so every point measured pays.`,
+      `Measured gain: +${n(summary.floorGain)} to the lowest resisted max hit.`);
+  }
+  return lines.join('\n');
+}
+
+/** Max hit per damage type, lowest first. Capped types tie: the max hit uses the capped resistance. */
+function formatMaxHits(maxHits: MaxHitAnalysis): string {
+  if (!maxHits.available || !maxHits.binding) {
+    return '**Binding Constraint:** unavailable — PoB returned no *MaximumHitTaken stats for this build.\n\n';
+  }
+  const lines = ['**Binding Constraint — max hit taken, by damage type:**'];
+  for (const e of maxHits.entries) {
+    const isBinding = e === maxHits.binding;
+    const ratio = isBinding ? '← BINDING, this kills you first' : `${(e.maxHit / maxHits.binding.maxHit).toFixed(2)}x the floor`;
+    const res = e.resist === undefined ? '' : ` [${e.resist}% resist${Number(e.overcap) > 0 ? `, +${e.overcap}% overcap counts for nothing` : ''}]`;
+    lines.push(`${isBinding ? '🚨' : '  '} ${e.type.padEnd(9)} ${Math.round(e.maxHit).toLocaleString("en-US").padStart(8)}${res}  ${ratio}`);
+  }
+  const capped = maxHits.entries.filter((e) => e.atCap).map((e) => e.type);
+  if (capped.length > 1) {
+    lines.push(`Note: ${capped.join(', ')} sit at the resistance cap, so their max hits tie. More of a capped resistance moves this table by zero.`);
+  }
+  return `${lines.join('\n')}\n\n`;
 }

@@ -35,7 +35,8 @@ import { PoBLuaTcpClient } from "../pobLuaBridge.js";
 import { handleValidateBuild } from "../handlers/validationHandlers.js";
 import { handleExportBuild, handleSaveTree, handleSnapshotBuild, handleListSnapshots, handleRestoreSnapshot, handleExportBuildSummary } from "../handlers/exportHandlers.js";
 import { handleAnalyzeSkillLinks, handleSuggestSupportGems, handleCompareGemSetups, handleValidateGemQuality, handleFindOptimalLinks, handleGemUpgradePath } from "../handlers/skillGemHandlers.js";
-import { handleSearchTradeItems, handleGetItemPrice, handleGetLeagues, handleSearchStats, handleFindItemUpgrades, handleCompareTradeItems, handleFindWeightedTradeItems, handleGenerateTradeUrl, handleGenerateTradeUrls, handleDecodeTradeUrl, handleSearchTradeListings, handleTradeRateLimit } from "../handlers/tradeHandlers.js";
+import { handleSearchTradeItems, handleGetItemPrice, handleGetLeagues, handleSearchStats, handleFindItemUpgrades, handleCompareTradeItems, handleFindWeightedTradeItems, handleGenerateTradeUrl, handleGenerateTradeUrls, handleDecodeTradeUrl, handleSearchTradeListings, handleTradeRateLimit, handleGenerateWeightedTradeQuery } from "../handlers/tradeHandlers.js";
+import { handleLuaSimulate, handleBatchModify } from "../handlers/simulateHandlers.js";
 import { handleGetCurrencyRates, handleFindArbitrage, handleCalculateTradingProfit } from "../handlers/poeNinjaHandlers.js";
 import { handleSearchClusterJewels, handleAnalyzeBuildClusterJewels } from "../handlers/clusterJewelHandlers.js";
 import { handleGenerateShoppingList } from "../handlers/shoppingListHandlers.js";
@@ -599,6 +600,29 @@ export const TOOL_HANDLERS: Record<string, ToolHandler> = {
     const { luaContext } = ctx;
     return await handleLuaGetAilments(luaContext);
   },
+  batch_modify: async (args, deps, ctx) => {
+    return await handleBatchModify(
+      { getLuaClient: deps.getLuaClient, ensureLuaClient: deps.ensureLuaClient },
+      args.changes as any,
+    );
+  },
+  lua_simulate: async (args, deps, ctx) => {
+    return await handleLuaSimulate(
+      { getLuaClient: deps.getLuaClient, ensureLuaClient: deps.ensureLuaClient },
+      args as any,
+    );
+  },
+  generate_weighted_trade_query: async (args, deps, ctx) => {
+    return await handleGenerateWeightedTradeQuery(
+      { getLuaClient: deps.getLuaClient, ensureLuaClient: deps.ensureLuaClient },
+      {
+        slot: args.slot as string,
+        league: args.league as string | undefined,
+        options: args.options as Record<string, unknown> | undefined,
+        weight_scale: args.weight_scale as number | undefined,
+      },
+    );
+  },
   lua_get_stats: async (args, deps, ctx) => {
     const { luaContext } = ctx;
     return await handleLuaGetStats(luaContext, args?.category as string | undefined);
@@ -931,7 +955,7 @@ export const TOOL_HANDLERS: Record<string, ToolHandler> = {
   // Phase 6: Build Optimization tools
   analyze_defenses: async (args, deps, ctx) => {
     const { optimizationContext } = ctx;
-    return await handleAnalyzeDefenses(optimizationContext, args?.build_name as string | undefined);
+    return await handleAnalyzeDefenses(optimizationContext, args?.build_name as string | undefined, args?.sweep_resistances as boolean | undefined);
   },
   suggest_optimal_nodes: async (args, deps, ctx) => {
     const { optimizationContext } = ctx;

@@ -264,6 +264,16 @@ Adopted with review fixes:
 - **`.xml` added in one place.** `buildFileName()` (in `utils/pathSanitizer.ts`) appends `.xml` unless the name already ends in it. `buildService.readBuild` and the two handlers that open build files directly use it, so every file-based tool accepts the bare name PoB shows. Before, only `lua_load_build`, `lua_save_build`, snapshots and notes did.
 - **`analyze_skill_links` / `suggest_support_gems` read the build open in PoB** when `build_name` is omitted (TCP-first). `liveSkillsAsBuild()` turns `get_skills` into the saved-build `Skills` shape the service reads: disabled groups and gems dropped, each group's active gem first (PoB keeps socket order, so a support can come first), and the default index is the main socket group. With `build_name` they read the file as before. Both outputs name their source.
 
+### Upstream sync batch 4: features (2026-12-05)
+
+From `docs/UPSTREAM_SYNC.md` (F1–F4).
+
+- **`lua_simulate` (F1, upstream #36):** a what-if on `calc_with` (item into a slot, flask toggle, nodes added/removed, mastery choices), nothing changed. Reports DPS/EHP/life/resists/max hits/attributes before → after, a warning when nothing moved (an ignored override looks the same), item lines PoB didn't recognise, and attribute requirements the change leaves unmet. The Lua side (`repItem`, `toggleFlask`) was already ported.
+- **Binding constraint (F1):** `analyze_defenses` lists the max hit per damage type, lowest first, with a recommendation keyed to it (resistance is not the lever when physical is lowest; capped resistances count for nothing). The default stat set has no `*MaximumHitTaken`, so they are requested by name. `sweep_resistances` steps the weakest resistance up 5% at a time through a copy of an equipped item in `calc_with` and reports where the floor changes hands. `build_name` is now optional (defaults to the open build).
+- **`generate_weighted_trade_query` (F2, upstream #41):** PoB's stat-weighted query as a verified offline link (no API call, no session id, no ToS prompt), with `weight_scale`. Upstream returned the raw request body.
+- **`batch_modify` (F3, upstream #58):** up to 25 changes (equip_item, set_config, set_tree, update_tree_delta, set_flask_active, set_level), validated first, SaveDB snapshot, first failure restores it. Headless: reloaded and verified in Lua. Live window: PoB reloads on its next frame, so Lua starts the reload (through the same preparation `open_build_xml` uses) and returns the pre-batch stats; the server polls until they match and says whether the rollback verified. `set_tree` reports no dropped nodes, so the batch checks every requested node landed. A rolled-back build reopens from XML, so PoB shows it as unsaved.
+- **Playbook notes (F4):** `build-optimization-sim.md` gained: simulate before changing, rank defences by weakest max hit (not TotalEHP), `remove_gem` renumbers later gems, a one-hander swap is not a dual-wield swap; the Animate Guardian item-set and chance-ailment notes are marked unverified (upstream findings).
+
 ### Upstream sync batch 3: remaining bugs (2026-12-05)
 
 From `docs/UPSTREAM_SYNC.md` (B5, B7, B9–B17, B19).

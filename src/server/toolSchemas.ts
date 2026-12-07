@@ -703,6 +703,51 @@ export function getToolSchemas(): ToolSchema[] {
 export function getLuaToolSchemas(): any[] {
   return [
     {
+      name: "lua_simulate",
+      description: "Answer a 'what if' about the build open in PoB without changing it: swap an item into a slot, toggle a flask, allocate or unallocate passives, or pick mastery effects, and get the resulting stats with the change against the current build (DPS, EHP, life/ES, resistances, max hit per damage type, attributes). Reach for this before recommending any gear or tree change: nothing is equipped, allocated or saved. It also reports an attribute requirement the change would leave unmet (PoB quotes full DPS for gear the game would disable) and item lines PoB did not recognise. It does NOT check socket colours, links, item level or affix legality, and it simulates one change set against the current build, not a sequence.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          itemText: { type: "string", description: "Full PoB item text to try in slotName (requires slotName). Parsed and calculated, never equipped." },
+          slotName: { type: "string", description: "Slot the item replaces, exactly as PoB names it: 'Body Armour', 'Weapon 1', 'Ring 1', 'Amulet', 'Flask 1'. Base types like 'Chest' are rejected; get_equipped_items lists this build's slots." },
+          toggleFlask: { type: "number", description: "Flask slot 1-5 to FLIP: an active flask is simulated off, an inactive one on." },
+          addNodes: { type: "array", items: { type: "number" }, description: "Passive node IDs to allocate for this calculation." },
+          removeNodes: { type: "array", items: { type: "number" }, description: "Passive node IDs to unallocate for this calculation." },
+          masteryEffects: { type: "object", description: "Mastery effect choices as { nodeId: effectId } (see suggest_masteries)." },
+          useFullDPS: { type: "boolean", description: "Total the DPS of every skill in Full DPS instead of the main skill (slower)." },
+        },
+      },
+    },
+    {
+      name: "batch_modify",
+      description: "Apply up to 25 changes to the build open in PoB as ONE unit: all of them or none. Every change is validated before anything is touched, the build is snapshotted, and the first failure restores the snapshot and checks the restored stats match the pre-batch numbers. Change types: equip_item {item_text, slot}, set_config {config: {...}}, set_tree {nodes, masteryEffects?}, update_tree_delta {addNodes?, removeNodes?}, set_flask_active {index 1-5, active}, set_level {level}. Returns the stat changes. Use lua_simulate first for a what-if; this one really changes the build (unsaved until you save). To try a change set and undo it, take snapshot_build first.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          changes: {
+            type: "array",
+            description: "Changes in order, each an object with a `type` and that type's fields (see the description).",
+            items: { type: "object" },
+          },
+        },
+        required: ["changes"],
+      },
+    },
+    {
+      name: "generate_weighted_trade_query",
+      description: "Build PoB's stat-weighted best-in-slot trade search for a slot of the open build as a trade-site link, OFFLINE: no trade API call, no POE_SESSION_ID, no ToS confirmation needed. The weights are PoB's own (the value each mod adds to the build). Prefer this over find_weighted_trade_items, which makes an API search only to report a match count.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          slot: { type: "string", description: "Slot, as PoB names it: 'Belt', 'Helmet', 'Body Armour', 'Ring 1', 'Weapon 1', 'Helmet Abyssal Socket #1'." },
+          league: { type: "string", description: "League for the link (default: POE_LEAGUE)." },
+          options: { type: "object", description: "Passed to PoB's TradeQueryGenerator (same as find_weighted_trade_items): statWeights, influence1/2, includeCorrupted, maxPrice, sockets, links, special{itemName}." },
+          weight_scale: { type: "number", description: "Multiply PoB's weight floor (half the equipped item's score) by this, e.g. 0.5, when a strong item leaves nothing to find." },
+        },
+        required: ["slot"],
+      },
+    },
+    {
       name: "lua_start",
       description: "Start or connect to the PoB calculation engine. In TCP mode (POB_API_TCP=true) this connects to a running PoB GUI rather than spawning a headless process. PoB must be running via LaunchPoBWithAPI.bat and have a build open. A background keepalive subscript keeps PoB's frame loop ticking at ~60 fps even when PoB is minimised or in the background, so no foreground interaction is needed.",
       inputSchema: {
@@ -1789,16 +1834,20 @@ export function getOptimizationToolSchemas(): any[] {
   return [
     {
       name: "analyze_defenses",
-      description: "Deep-dive into defensive layers (avoidance/mitigation/recovery): EHP, spell suppression, evasion, block, armour/PDR, life regen, leech. Use this when you specifically want detailed defense breakdown. validate_build already covers this — only call analyze_defenses separately if you need more defensive detail than validate_build provides.",
+      description: "Ranks a build's defences by the BINDING CONSTRAINT: the max hit PoB computes per damage type (physical/fire/cold/lightning/chaos), lowest first, so you can see which hit kills the character and how much headroom the rest have. Use this before recommending any defensive purchase: TotalEHP averages across damage types and ranks a patch to the strongest type about level with one to the weakest. Also reports the layers (avoidance/mitigation/recovery, suppression, block, armour/PDR, regen). Limits: max hits use CAPPED resistance, so capped types tie and overcap counts for nothing; figures are for the current config and enemy settings. validate_build does NOT report max hits.",
       inputSchema: {
         type: "object",
         properties: {
           build_name: {
             type: "string",
-            description: "Build to analyze",
+            description: "Build to analyze (default: the build open in PoB)",
+          },
+          sweep_resistances: {
+            type: "boolean",
+            description: "Also measure how far the weakest resistance is worth buying: steps it up 5% at a time on the real engine (a few seconds) and reports where the floor changes hands. Each step is a hypothetical calculation through a copy of an equipped item; the build is never changed.",
           },
         },
-        required: ["build_name"],
+        required: [],
       },
     },
     {
@@ -2621,7 +2670,7 @@ export function getTradeToolSchemas(): any[] {
     },
     {
       name: "find_weighted_trade_items",
-      description: "⚠️ GGG TOS (confirm once per session): hits pathofexile.com/api/trade. Warn user and get explicit confirmation the first time this is called in a session. Find best-in-slot trade items for the LOADED PoB build using PoB's TradeQueryGenerator weighted-search engine. Returns a clickable trade URL and total count — does NOT fetch listing details (ExileExchange pattern, per legal_considerations.md TOS section). User opens URL to browse results. Requires a build to be loaded first. REQUIRES: POE_TRADE_ENABLED=true and POB_LUA_ENABLED=true.",
+      description: "Prefer generate_weighted_trade_query (same link, built offline, no API call); use this only when the match count matters. ⚠️ GGG TOS (confirm once per session): hits pathofexile.com/api/trade. Warn user and get explicit confirmation the first time this is called in a session. Find best-in-slot trade items for the LOADED PoB build using PoB's TradeQueryGenerator weighted-search engine. Returns a clickable trade URL and total count — does NOT fetch listing details (ExileExchange pattern, per legal_considerations.md TOS section). User opens URL to browse results. Requires a build to be loaded first. REQUIRES: POE_TRADE_ENABLED=true and POB_LUA_ENABLED=true.",
       inputSchema: {
         type: "object",
         properties: {

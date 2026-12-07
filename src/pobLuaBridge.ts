@@ -465,6 +465,16 @@ abstract class PoBApiBase {
     return res.output;
   }
 
+  /**
+   * Apply up to 25 changes all-or-nothing (batch_modify). Does not throw on a
+   * failed batch: the caller needs `rollback` ('verified' | 'differs' | 'failed'
+   * | 'pending') and, for a pending GUI rollback, `before` to verify against.
+   */
+  async batchModify(changes: BatchChange[], fields?: string[]): Promise<BatchModifyResult> {
+    const res = await this.send({ action: "batch_modify", params: { changes, fields } as Record<string, unknown> }, 120000);
+    return res as unknown as BatchModifyResult;
+  }
+
   /** calc_with with the base stats and any repItem lines PoB could not parse. */
   async calcWithDetail(params: CalcWithParams): Promise<{ output: any; base: any; unrecognisedLines?: string[] }> {
     const res = await this.send({ action: "calc_with", params: params as Record<string, unknown> });
@@ -721,6 +731,23 @@ abstract class PoBApiBase {
  * would inflict on the configured enemy. They differ whenever the ailment is
  * chance-based, because PoB only applies guaranteed or hand-configured ones.
  */
+export type BatchChange =
+  | { type: 'equip_item'; item_text: string; slot: string }
+  | { type: 'set_config'; config: Record<string, unknown> }
+  | { type: 'set_tree'; nodes: Array<number | string>; masteryEffects?: Record<string, number>; [k: string]: unknown }
+  | { type: 'update_tree_delta'; addNodes?: Array<number | string>; removeNodes?: Array<number | string>; [k: string]: unknown }
+  | { type: 'set_flask_active'; index: number; active: boolean }
+  | { type: 'set_level'; level: number };
+
+export interface BatchModifyResult {
+  ok: boolean;
+  error?: string;
+  applied?: number;
+  delta?: Record<string, { before: number; after: number }>;
+  rollback?: 'verified' | 'differs' | 'failed' | 'pending';
+  before?: Record<string, any>;
+}
+
 export interface CalcWithParams {
   addNodes?: Array<number | string>;
   removeNodes?: Array<number | string>;

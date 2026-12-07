@@ -8,7 +8,7 @@ import { CostBenefitAnalyzer } from '../services/costBenefitAnalyzer.js';
 import { PoeNinjaClient } from '../services/poeNinjaClient.js';
 import type { AnyLuaClient } from '../pobLuaBridge.js';
 import { resolveLeague } from '../services/leagueResolver.js';
-import { buildTradeQuery, buildTradeSearchUrl, normalizeModText, firstModValue, tradeCategoryFor, pickStatId, classifyMod, TRADE_IDS, TradeUrlSpec, SlotNeeds } from '../services/tradeUrl.js';
+import { verifyTradeUrl, buildTradeQuery, buildTradeSearchUrl, normalizeModText, firstModValue, tradeCategoryFor, pickStatId, classifyMod, TRADE_IDS, TradeUrlSpec, SlotNeeds } from '../services/tradeUrl.js';
 import { decodeTradeUrl, type DecodedTradeUrlErr } from '../services/tradeUrl.js';
 import fs from 'fs/promises';
 import path from 'path';
@@ -1589,6 +1589,55 @@ export function toWeightedSearchBody(pobQuery: Record<string, any>): Record<stri
   body.query = { ...body.query, status: { option: 'online' } };
   if (!body.sort) body.sort = { 'statgroup.0': 'desc' };
   return body;
+}
+
+/**
+ * PoB's stat-weighted best-in-slot query for a slot, as a trade-site link built
+ * offline. No trade API call, so no POE_TRADE_ENABLED, POE_SESSION_ID or ToS
+ * consent needed. Ported from upstream #41 (e6b41d6); upstream returned the raw
+ * request body, this returns a verified link in the format generate_trade_url uses.
+ */
+export async function handleGenerateWeightedTradeQuery(
+  context: { getLuaClient: () => AnyLuaClient | null; ensureLuaClient: () => Promise<void> },
+  args: { slot: string; league?: string; options?: Record<string, unknown>; weight_scale?: number },
+): Promise<{ content: Array<{ type: string; text: string }> }> {
+  return wrapHandler('generate weighted trade query', async () => {
+    await context.ensureLuaClient();
+    const luaClient = context.getLuaClient();
+    if (!luaClient) throw new Error('Lua client not initialized: open a build in PoB first');
+    const league = resolveLeague(args.league);
+
+    const { query: pobQuery, warning } = await luaClient.generateWeightedTradeQuery(args.slot, args.options);
+    if (!pobQuery || typeof pobQuery !== 'object') {
+      throw new Error(`PoB returned no query${warning ? ` (${warning})` : ''}`);
+    }
+    const body = toWeightedSearchBody(pobQuery as Record<string, any>);
+    const weightGroup = body.query?.stats?.[0];
+    const pobFloor = Number(weightGroup?.value?.min ?? 0);
+    const scale = args.weight_scale;
+    if (weightGroup && pobFloor > 0 && scale !== undefined && scale >= 0 && scale !== 1) {
+      weightGroup.value = { ...weightGroup.value, min: Math.round(pobFloor * scale * 100) / 100 };
+    }
+
+    // A trade link carries the bare query (the sort is not part of the link).
+    const url = buildTradeSearchUrl(league, body.query);
+    const check = verifyTradeUrl(url, body.query);
+    const floor = Number(weightGroup?.value?.min ?? 0);
+
+    const lines = [`=== Weighted Trade Link (${league}, slot: ${args.slot}) ===`];
+    if (warning) lines.push(`Warning: ${warning}`);
+    lines.push(
+      `${weightGroup?.filters?.length ?? 0} weighted mods; weight floor ${floor}` +
+        (floor !== pobFloor ? ` (PoB's ${pobFloor} × ${scale})` : ` (PoB's default: half the equipped item's score)`) + '.',
+      `Link ${check.ok ? 'verified (decodes back to the query)' : `FAILED verification: ${check.error}`}.`,
+      '',
+      `🔗 ${url}`,
+      '',
+      'Built offline: no trade API call was made. Sort by "Weighted Sum" on the trade site if it does not open sorted.',
+      'If the search finds nothing, the floor is too high for what is listed: pass weight_scale (e.g. 0.5).',
+    );
+    return { content: [{ type: 'text', text: lines.join('\n') }] };
+  });
 }
 
 /**
