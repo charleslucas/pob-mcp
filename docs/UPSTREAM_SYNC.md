@@ -20,7 +20,8 @@ Upstream PRs #33 (tree-data part), #38, #42, #43, #47, #48, #51, #54, #55, #61, 
 ## To take: bugs (all small unless marked)
 
 **Done 2026-12-05 (batch 1):** B2, B3, B4, B6, plus the bare-name part of B7 for the handlers B6 touched and `save_tree`. Details in `DEVELOPMENT_HISTORY.md`.
-**Done 2026-12-05 (batch 4, features):** F1–F4. F5 (offline item parser) and F6 (tree image) remain optional.
+**Done 2026-12-07 (batch 5):** F5, F6. Everything in this review is now handled.
+**Done 2026-12-05 (batch 4, features):** F1–F4.
 **Done 2026-12-05 (batch 3):** B5, B7, B9–B14, B16, B17, B19. Deviations from upstream: B13 reads tree jewels from the spec's sockets (upstream's slot fix still finds none); B17 keeps a missing named file an error; B19 `find_arbitrage` is reported as unable to detect arbitrage (upstream's legacy endpoint is gone). All bugs in this table are now handled; features below remain.
 **Done 2026-12-05 (batch 2, trade):** B1, B8, B15, B18. B15's stat-mapper fix merges instead of deleting `loadFromTradeAPI` as upstream did, because our item-mod matching uses the API's stat text.
 

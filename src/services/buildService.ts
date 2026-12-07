@@ -3,6 +3,7 @@ import fs from "fs/promises";
 import path from "path";
 import type { PoBBuild, CachedBuild, ParsedConfiguration, ConfigInput, ConfigSet, Flask, FlaskAnalysis, Jewel, JewelAnalysis } from "../types.js";
 import { buildFileName, sanitizeBuildName } from "../utils/pathSanitizer.js";
+import { parseItem } from "./itemParser.js";
 
 const CACHE_TTL_MS = 60_000;  // 60 seconds
 const CACHE_MAX_SIZE = 20;
@@ -20,13 +21,16 @@ const ITEM_METADATA_KEYS = [
 const METADATA_RE = new RegExp(`^(${ITEM_METADATA_KEYS.map(k => k.replace(/ /g, '\\s')).join('|')}):`);
 
 /**
- * Parse PoB's saved item text. Mod lines carry leading tags ({crafted},
- * {range:0.5}, {tags:...}, {variant:1,2}); lines for a variant other than the
- * selected one are dropped and the tags stripped. Magic items have no separate
- * base line: the name holds the base.
+ * Parse PoB's saved item text. Name, base, rarity and mods come from
+ * itemParser (upstream #27: format tables generated from PoB's Item.lua, every
+ * variant slot, variant groups, versions, catalysts, rolled ranges resolved).
+ * `lines` is the tag-stripped text with unselected {variant:} lines dropped,
+ * for the metadata the flask/jewel readers scan (Radius:, Cluster Jewel ...).
+ * `unknown` lists lines the parser could not account for.
  */
 export function parsePobItemText(itemText: string): {
   rarity: string; name: string; baseType: string; lines: string[]; mods: string[];
+  unknown: Array<{ line: string; reason: string; detail: string }>;
 } {
   const raw = String(itemText).split('\n').map(l => l.trim()).filter(l => l.length > 0);
   const rarityIdx = raw.findIndex(l => l.startsWith('Rarity:'));
@@ -51,8 +55,23 @@ export function parsePobItemText(itemText: string): {
   const isMagicOrNormal = rarity === 'MAGIC' || rarity === 'NORMAL';
   const baseType = !isMagicOrNormal && third && !METADATA_RE.test(third) ? third : name;
   const headerEnd = start + (baseType === name ? 2 : 3);
-  const mods = lines.slice(headerEnd).filter(l => !METADATA_RE.test(l) && l !== 'Corrupted' && !l.startsWith('<ModRange'));
-  return { rarity, name, baseType, lines, mods };
+  const fallbackMods = lines.slice(headerEnd).filter(l => !METADATA_RE.test(l) && l !== 'Corrupted' && !l.startsWith('<ModRange'));
+
+  let parsed: ReturnType<typeof parseItem> | null = null;
+  try { parsed = parseItem(String(itemText)); } catch { /* fall back to the line reading above */ }
+  if (!parsed || !parsed.name) {
+    return { rarity, name, baseType, lines, mods: fallbackMods, unknown: [] };
+  }
+  const pRarity = (parsed.rarity || rarity).toUpperCase();
+  return {
+    rarity: pRarity,
+    name: parsed.name,
+    // Magic/normal items carry the base in the name; keep that convention.
+    baseType: (pRarity === 'MAGIC' || pRarity === 'NORMAL') ? parsed.name : (parsed.base || baseType),
+    lines,
+    mods: parsed.mods.map(m => m.text),
+    unknown: parsed.unknown.map(u => ({ line: u.line, reason: u.reason, detail: u.detail })),
+  };
 }
 
 export class BuildService {

@@ -264,6 +264,13 @@ Adopted with review fixes:
 - **`.xml` added in one place.** `buildFileName()` (in `utils/pathSanitizer.ts`) appends `.xml` unless the name already ends in it. `buildService.readBuild` and the two handlers that open build files directly use it, so every file-based tool accepts the bare name PoB shows. Before, only `lua_load_build`, `lua_save_build`, snapshots and notes did.
 - **`analyze_skill_links` / `suggest_support_gems` read the build open in PoB** when `build_name` is omitted (TCP-first). `liveSkillsAsBuild()` turns `get_skills` into the saved-build `Skills` shape the service reads: disabled groups and gems dropped, each group's active gem first (PoB keeps socket order, so a support can come first), and the default index is the main socket group. With `build_name` they read the file as before. Both outputs name their source.
 
+### Upstream sync batch 5: offline item parser, tree drawing (2026-12-07)
+
+From `docs/UPSTREAM_SYNC.md` (F5, F6).
+
+- **Item parser (F5, upstream #27 / #37):** `src/services/itemParser.ts` with format tables generated from PoB's `Classes/Item.lua` (`npm run generate:item-format`; `:check` fails when the checked-in tables are stale). Handles every variant slot, variant groups, versions, catalysts, wrapped lines and rolled ranges, and lists lines it can't account for in `unknown`. `buildService.parsePobItemText()` now takes name/base/rarity/mods from it. Over the 35 local builds: 988 items, 0 unknown lines. Generators find PoB through `scripts/pobPaths.mjs` (POB_PATH, else the PathOfBuilding submodule) instead of upstream's installed-app search. The oracle test (`npm run generate:item-oracle`, then the test compares our parser with PoB's own parse) uses a fixture of complete unique item texts, so the fixture is generated locally and gitignored; the test skips without it (legal_considerations.md).
+- **Tree drawing (F6, upstream #35):** `scripts/dossier-tree.mjs` draws a build's allocated tree and ascendancy as SVG from PoB's tree data for the spec's version. With `--icons`, the art comes from the suite's fork of GGG's skilltree-export (`reference_data/skilltree`, the art GGG publishes for tools), not PoB's local copies as upstream did; current-patch art only. Icons are clipped through a wrapping `<g>` (Chromium ignores clip-path on a nested `<svg>`, so upstream's icons rendered blank in a browser). Cluster-jewel nodes (ids from 65536) aren't in the tree data and are reported, not drawn.
+
 ### Upstream sync batch 4: features (2026-12-05)
 
 From `docs/UPSTREAM_SYNC.md` (F1–F4).

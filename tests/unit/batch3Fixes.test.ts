@@ -52,9 +52,9 @@ describe('parsePobItemText (B13)', () => {
     expect(r.mods).toEqual(['Removes Bleeding when used']);
   });
   it('rare items: base line, tags stripped, unselected variants dropped', () => {
-    const r = parsePobItemText('Rarity: RARE\nDoom Coil\nAmethyst Ring\nSelected Variant: 2\n{crafted}+20 to maximum Life\n{variant:1}old line\n{variant:2}{range:0.5}new line\nCorrupted');
+    const r = parsePobItemText('Rarity: RARE\nDoom Coil\nAmethyst Ring\nVariant: Old\nVariant: New\nSelected Variant: 2\nImplicits: 0\n{crafted}+20 to maximum Life\n{variant:1}Old line\n{variant:2}{range:0.5}New line\nCorrupted');
     expect(r.baseType).toBe('Amethyst Ring');
-    expect(r.mods).toEqual(['+20 to maximum Life', 'new line']);
+    expect(r.mods).toEqual(['+20 to maximum Life', 'New line']);
   });
   it('finds the name after the Rarity line even with a leading line', () => {
     const r = parsePobItemText('Item Class: Rings\nRarity: RARE\nDoom Coil\nAmethyst Ring');

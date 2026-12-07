@@ -8,3 +8,6 @@ build/
 settings.local.json
 jest-output.json
 coverage/
+
+# Generated locally from PoB; holds complete unique item texts (GGG content), never commit.
+tests/fixtures/item-oracle.json
