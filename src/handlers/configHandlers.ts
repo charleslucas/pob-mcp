@@ -3,6 +3,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { wrapHandler } from "../utils/errorHandling.js";
 import { sanitizeBuildName } from "../utils/pathSanitizer.js";
+import { BUILD_DPS_FIELDS, buildDpsFor, resolveBuildDps } from "../utils/buildDps.js";
 
 export interface ConfigHandlerContext {
   getLuaClient: () => AnyLuaClient | null;
@@ -154,7 +155,8 @@ export async function handleSetConfig(
     (typeof storedValue === "boolean" && storedValue === (args.value === true || args.value === "true"));
 
   // Get updated stats
-  const newStats = await luaClient.getStats(['TotalDPS', 'CombinedDPS', 'Life', 'EnergyShield']);
+  const newStats = await luaClient.getStats([...BUILD_DPS_FIELDS, 'Life', 'EnergyShield']);
+  const newDps = resolveBuildDps(newStats);
 
   let output = matches ? `=== Configuration Updated ===\n\n` : `=== ⚠ Configuration NOT applied ===\n\n`;
   output += `${args.config_name}:\n`;
@@ -175,9 +177,9 @@ export async function handleSetConfig(
     output += `⚠ Path of Building could not parse these lines, so they have NO effect: ${unparsed.map((l) => JSON.stringify(l)).join(', ')}\n\n`;
   }
 
-  if (newStats.TotalDPS) {
+  if (newDps.value > 0) {
     output += `=== Current Stats ===\n`;
-    output += `Total DPS: ${formatNumber(newStats.TotalDPS)}\n`;
+    output += `${newDps.label}: ${formatNumber(newDps.value)}\n`;
     if (newStats.Life) output += `Life: ${formatNumber(newStats.Life)}\n`;
     if (newStats.EnergyShield) output += `Energy Shield: ${formatNumber(newStats.EnergyShield)}\n`;
   }
@@ -236,7 +238,9 @@ export async function handleSetEnemyStats(
   }
 
   // Get current DPS before changes
-  const oldStats = await luaClient.getStats(['TotalDPS', 'CombinedDPS', 'Life', 'EnergyShield']);
+  const oldStats = await luaClient.getStats([...BUILD_DPS_FIELDS, 'Life', 'EnergyShield']);
+  // Measure before and after on the same scale, chosen from the starting stats.
+  const dpsBasis = resolveBuildDps(oldStats).label;
 
   // The values before this change, as PoB has them (unset = PoB's default).
   // These were hard-coded (84/40/40/40/20/0/0) whatever the build actually had.
@@ -281,7 +285,7 @@ export async function handleSetEnemyStats(
   await luaClient.setConfig(params);
 
   // Get updated stats
-  const newStats = await luaClient.getStats(['TotalDPS', 'CombinedDPS', 'Life', 'EnergyShield']);
+  const newStats = await luaClient.getStats([...BUILD_DPS_FIELDS, 'Life', 'EnergyShield']);
 
   // Format output
   let output = `=== Enemy Configuration Updated ===\n\n`;
@@ -293,12 +297,12 @@ export async function handleSetEnemyStats(
   }
 
   output += `\n=== DPS Update ===\n`;
-  const oldDPS = oldStats.TotalDPS || 0;
-  const newDPS = newStats.TotalDPS || 0;
+  const oldDPS = buildDpsFor(oldStats, dpsBasis);
+  const newDPS = buildDpsFor(newStats, dpsBasis);
   const percentChange = oldDPS > 0 ? ((newDPS - oldDPS) / oldDPS * 100) : 0;
 
-  output += `Previous DPS: ${formatNumber(oldDPS)}\n`;
-  output += `New DPS: ${formatNumber(newDPS)}`;
+  output += `Previous ${dpsBasis}: ${formatNumber(oldDPS)}\n`;
+  output += `New ${dpsBasis}: ${formatNumber(newDPS)}`;
 
   if (percentChange !== 0) {
     const sign = percentChange > 0 ? "+" : "";
