@@ -246,7 +246,7 @@ export async function handleSetEnemyStats(
   // These were hard-coded (84/40/40/40/20/0/0) whatever the build actually had.
   let oldConfig: Record<string, any> = {};
   try { oldConfig = (await luaClient.getConfig()) ?? {}; } catch { /* show "default" */ }
-  const old = (key: string) => (oldConfig[key] ?? 'default');
+  const old = (key: string) => (oldConfig[key] ?? '(PoB default)');
 
   // Build config update params
   const params: Record<string, any> = {};

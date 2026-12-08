@@ -12,6 +12,7 @@ import {
   type SkillGroup,
 } from "../skillLinkOptimizer.js";
 import { BuildNotFoundError, openNamedBuild } from "../utils/liveBuild.js";
+import { resolveBuildDps } from "../utils/buildDps.js";
 
 export interface AdvancedOptimizationContext {
   buildService: BuildService;
@@ -81,7 +82,7 @@ export async function handleAnalyzeItems(
           energyShield: luaStats.EnergyShield,
           evasion: luaStats.Evasion,
           armour: luaStats.Armour,
-          dps: luaStats.TotalDPS,
+          dps: resolveBuildDps(luaStats).value,
           fireRes: luaStats['FireResist'],
           coldRes: luaStats['ColdResist'],
           lightningRes: luaStats['LightningResist'],
@@ -144,7 +145,7 @@ export async function handleAnalyzeItems(
           energyShield: saved.EnergyShield,
           evasion: saved.Evasion,
           armour: saved.Armour,
-          dps: saved.TotalDPS,
+          dps: resolveBuildDps(saved).value,
           fireRes: saved.FireResist,
           coldRes: saved.ColdResist,
           lightningRes: saved.LightningResist,
