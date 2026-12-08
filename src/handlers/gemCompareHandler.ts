@@ -1,5 +1,6 @@
 import type { AnyLuaClient } from "../pobLuaBridge.js";
 import { wrapHandler } from "../utils/errorHandling.js";
+import { type BuildDps, buildDpsFor, resolveBuildDps } from "../utils/buildDps.js";
 import { findGem, formatQualityTable, pctChange, type GemGroupLike, type QualityRow } from "../services/gemCompare.js";
 
 export interface GemCompareContext {
@@ -8,16 +9,18 @@ export interface GemCompareContext {
 }
 
 interface Metrics {
+  /** The build's DPS on the measure chosen from the starting stats (see buildDpsFor). */
+  dps: number;
   fullDps: number;
   totalDps: number;
 }
 
-function metricsFrom(stats: Record<string, any>): Metrics {
+function metricsFrom(stats: Record<string, any>, basis: BuildDps['label']): Metrics {
   const num = (k: string) => {
     const v = Number(stats?.[k]);
     return Number.isFinite(v) ? v : 0;
   };
-  return { fullDps: num('FullDPS'), totalDps: num('TotalDPS') };
+  return { dps: buildDpsFor(stats, basis), fullDps: num('FullDPS'), totalDps: num('TotalDPS') };
 }
 
 /**
@@ -61,7 +64,9 @@ export async function handleCompareGemQuality(
       .filter((q, i, all) => all.indexOf(q) === i)
       .sort((a, b) => a - b);
 
-    const base = metricsFrom(await lua.getStats());
+    const baseRaw = await lua.getStats();
+    const dpsBasis = resolveBuildDps(baseRaw).label;
+    const base = metricsFrom(baseRaw, dpsBasis);
     const rows: QualityRow[] = [];
     const failed: string[] = [];
 
@@ -69,8 +74,8 @@ export async function handleCompareGemQuality(
       for (const quality of qualities) {
         try {
           await lua.setGemQuality({ groupIndex: ref.groupIndex, gemIndex: ref.gemIndex, quality });
-          const m = metricsFrom(await lua.getStats());
-          rows.push({ quality, fullDps: m.fullDps, totalDps: m.totalDps, pct: 0 });
+          const m = metricsFrom(await lua.getStats(), dpsBasis);
+          rows.push({ quality, dps: m.dps, fullDps: m.fullDps, totalDps: m.totalDps, pct: 0 });
         } catch (err) {
           failed.push(`${quality}%: ${(err as Error).message}`);
         }
@@ -84,10 +89,10 @@ export async function handleCompareGemQuality(
     }
 
     const reference = rows.filter((r) => r.quality === qualities[0])[0] ?? rows[0];
-    for (const r of rows) r.pct = pctChange(reference?.fullDps ?? 0, r.fullDps);
+    for (const r of rows) r.pct = pctChange(reference?.dps ?? 0, r.dps ?? 0);
 
-    const after = metricsFrom(await lua.getStats());
-    const restored = Math.abs(after.fullDps - base.fullDps) < 1;
+    const after = metricsFrom(await lua.getStats(), dpsBasis);
+    const restored = Math.abs(after.dps - base.dps) < 1;
 
     const parts = [
       formatQualityTable(rows, {
@@ -95,11 +100,12 @@ export async function handleCompareGemQuality(
         level: ref.level,
         originalQuality: ref.quality,
         slot: ref.slot,
+        dpsLabel: dpsBasis,
         note: 'Quality added by items (e.g. an amulet that grants quality to all gems) is left in place — these numbers are the marginal value of this gem\'s own quality.',
       }),
       restored
-        ? `Gem restored to ${ref.level}/${ref.quality} (${after.fullDps.toFixed(0)} DPS — matches the start).`
-        : `⚠️ Did not return to the starting DPS (now ${after.fullDps.toFixed(0)}) — check the gem's quality before saving.`,
+        ? `Gem restored to ${ref.level}/${ref.quality} (${after.dps.toFixed(0)} ${dpsBasis} — matches the start).`
+        : `⚠️ Did not return to the starting ${dpsBasis} (now ${after.dps.toFixed(0)}) — check the gem's quality before saving.`,
     ];
     if (failed.length) parts.push(`Skipped: ${failed.join('; ')}`);
 

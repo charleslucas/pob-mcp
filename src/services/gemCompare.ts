@@ -102,9 +102,11 @@ export function findGem(groups: GemGroupLike[], opts: FindGemOptions): FindGemRe
 
 export interface QualityRow {
   quality: number;
+  /** DPS on the measure the comparison uses (info.dpsLabel); falls back to fullDps when absent. */
+  dps?: number;
   fullDps: number;
   totalDps: number;
-  /** Percent change of Full DPS against the lowest measured quality. */
+  /** Percent change of that DPS against the lowest measured quality. */
   pct: number;
 }
 
@@ -130,26 +132,27 @@ function fmtPct(v: number): string {
  */
 export function formatQualityTable(
   rows: QualityRow[],
-  info: { gem: string; level: number; originalQuality: number; slot?: string; note?: string }
+  info: { gem: string; level: number; originalQuality: number; slot?: string; note?: string; dpsLabel?: string }
 ): string {
   if (rows.length === 0) return 'No quality values measured.';
+  const dpsOf = (r: QualityRow) => r.dps ?? r.fullDps;
   const sorted = [...rows].sort((a, b) => a.quality - b.quality);
   const lines = [
     `=== Gem quality — ${info.gem} ${info.level}/${info.originalQuality}${info.slot ? ` in ${info.slot}` : ''} ===`,
     '',
-    '| quality | FullDPS | vs lowest |',
+    `| quality | ${info.dpsLabel ?? 'FullDPS'} | vs lowest |`,
     '|---|---|---|',
   ];
   for (const r of sorted) {
     const mark = r.quality === info.originalQuality ? ' (socketed)' : '';
     const delta = r.quality === sorted[0].quality ? '—' : fmtPct(r.pct);
-    lines.push(`| ${r.quality}%${mark} | ${fmtDps(r.fullDps)} | ${delta} |`);
+    lines.push(`| ${r.quality}%${mark} | ${fmtDps(dpsOf(r))} | ${delta} |`);
   }
   const lo = sorted[0];
   const hi = sorted[sorted.length - 1];
   lines.push('');
   if (hi.quality !== lo.quality) {
-    lines.push(`Quality ${lo.quality}% → ${hi.quality}%: **${fmtPct(pctChange(lo.fullDps, hi.fullDps))} DPS**.`);
+    lines.push(`Quality ${lo.quality}% → ${hi.quality}%: **${fmtPct(pctChange(dpsOf(lo), dpsOf(hi)))} ${info.dpsLabel ?? 'DPS'}**.`);
   }
   if (info.note) lines.push(info.note);
   return lines.join('\n');
