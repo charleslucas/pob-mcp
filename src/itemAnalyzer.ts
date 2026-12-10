@@ -5,6 +5,8 @@
  * Works with both XML builds and Lua bridge for more accurate analysis.
  */
 
+import { getBase } from './services/pobBaseDataLoader.js';
+
 export interface ItemSlotAnalysis {
   slot: string;
   currentItem: {
@@ -79,6 +81,16 @@ export function inferBuildArchetype(
   if (defenseType) return `${defenseType}-based`;
 
   return className.toLowerCase();
+}
+
+/** PoB's tags for a base type (e.g. two_hand_weapon, bow); [] if unknown. */
+function baseTags(baseName?: string): string[] {
+  if (!baseName) return [];
+  try {
+    return getBase(baseName)?.tags ?? [];
+  } catch {
+    return []; // PoB's base data isn't available
+  }
 }
 
 /**
@@ -294,14 +306,25 @@ export function analyzeEquippedItems(
     'Flask 5',
   ];
 
+  // A two-handed weapon leaves Weapon 2 empty by design, except a bow,
+  // whose off-hand holds a quiver.
+  const mainHandTags = baseTags(items.find((i) => i.slot === 'Weapon 1')?.baseName);
+  const twoHanded = mainHandTags.includes('two_hand_weapon');
+  const bow = mainHandTags.includes('bow');
+
   // Analyze each slot
   for (const expectedSlot of expectedSlots) {
     const item = items.find((i) => i.slot === expectedSlot);
     const itemData = item
       ? { name: item.name || '', baseName: item.baseName, rarity: item.rarity }
       : null;
+    const empty = !itemData || !itemData.name || itemData.name === '(empty)';
+    if (expectedSlot === 'Weapon 2' && twoHanded && !bow && empty) continue;
 
     const analysis = analyzeItemSlot(expectedSlot, itemData, buildArchetype, buildStats);
+    if (expectedSlot === 'Weapon 2' && bow && empty) {
+      analysis.suggestions = ['Equip a quiver: a bow leaves the off-hand free for one'];
+    }
     slotAnalysis.push(analysis);
   }
 
