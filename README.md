@@ -253,7 +253,7 @@ This is the recommended way. It sets the required env vars, auto-patches `Module
 
 **Auto-reconnect:** If PoB is closed and relaunched, the MCP client automatically reconnects within 2 s of the TCP server coming back online. Retries continue for up to 5 minutes (`POB_RECONNECT_TIMEOUT_MS`).
 
-**Note:** In TCP mode `lua_load_build` and `lua_new_build` are not available — use the PoB GUI to open builds. All read and mutation tools work normally (`lua_get_stats`, `update_tree_delta`, `set_config`, etc.).
+**Note:** In TCP mode `lua_load_build` and `lua_new_build` open and create builds through `open_build_xml`, which switches the GUI to that build. If the open build has unsaved changes, PoB refuses, so save it first. All read and mutation tools work normally (`lua_get_stats`, `update_tree_delta`, `set_config`, etc.).
 
 > ⚠️ **After a PoB update:** If you use PoB's built-in updater, it will overwrite `Modules/Main.lua` and the TCP server will stop working. Just relaunch via `LaunchPoBWithAPI.bat` — it detects the missing patch and re-applies it automatically.
 
